@@ -32,6 +32,7 @@ Almost all implementation is done by LLM-based agents.
 - **Incremental reasoning** — SPARQL Update maintains OWL-RL/Datalog materialisation incrementally (no full re-evaluation) when the server starts with reasoning rules loaded
 - **Auth** — static API key or OIDC JWT (Azure Entra ID, Google, Keycloak, Auth0) ([deployment](docs/user/deployment.md))
 - **Web UI** — query editor, resource browser, class hierarchy, graph visualisation, visual query builder
+- **Performance** — on a ThinkPad X1 Extreme (Intel Core i7-9750H), the Gene Ontology (1.4M triples) is parsed, compiled to 83k OWL 2 RL rules, materialised and queried in about 11–12 s (it has no individuals, so nothing new is inferred), and a 10M-triple Wikidata sample is parsed in about 31 s (release build, November 2026; [methodology and results](docs/plans/PERFORMANCE.md#measured-baselines-november-2026))
 
 Not yet supported: SHACL-AF (SPARQL-based constraints), RML SQL sources beyond SQLite (PostgreSQL/JDBC, [#354](https://github.com/daghovland/rdf-datalog/issues/354)).
 
