@@ -1,0 +1,37 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+# Prospective summary, written when the PR was opened.
+
+ghpull:824 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "docs: record November 2026 performance baselines" ;
+    bl:number 824 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:783 .
+
+session:claudeSonnet5 a prov:SoftwareAgent ;
+    rdfs:label "Claude Sonnet 5" .
+
+session:pr824 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeSonnet5 ;
+    prov:used ghissues:783 ;
+    prov:startedAtTime "2026-11-30T22:15:35+01:00"^^xsd:dateTime ;
+    prov:endedAtTime "2026-11-30T22:15:35+01:00"^^xsd:dateTime .
+
+session:pr824Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #783 asked whether Gene Ontology timings had regressed against an old recorded 11 s run. Single runs from separate sessions had suggested a large slowdown, and a bisect was started on a wall-clock threshold. Alternating three commits over five rounds on one machine on mains power showed equal June and November totals, so the bisect was abandoned. The same data showed materialisation faster but RDF to OWL translation slower on current main (filed as #823). The docs record conditions, spread and per-stage values so later manual runs have something comparable. The cause of the earlier slow runs is not verified." ;
+    agp:reasoningFor ghpull:824 ;
+    prov:wasGeneratedBy session:pr824 ;
+    prov:wasAttributedTo session:claudeSonnet5 .
+
+session:pr824Summary agp:decisionPoint session:pr824Decision .
+
+session:pr824Decision a agp:Decision ;
+    agp:summaryText "Established the comparison by alternating prebuilt binaries of three commits in one session and reporting medians and ranges per stage." ;
+    agp:alternative "Resume the threshold-based git bisect: rejected because the endpoint difference it relied on did not reproduce." .
