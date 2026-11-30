@@ -41,6 +41,86 @@ results from the parsed TBox triples.
 
 ---
 
+## Measured baselines, November 2026
+
+These are manual measurements for later runs to compare against. Follow-up work:
+[#778](https://github.com/daghovland/rdf-datalog/issues/778),
+[#820](https://github.com/daghovland/rdf-datalog/issues/820),
+[#821](https://github.com/daghovland/rdf-datalog/issues/821),
+[#822](https://github.com/daghovland/rdf-datalog/issues/822),
+[#823](https://github.com/daghovland/rdf-datalog/issues/823).
+
+**Machine:** ThinkPad X1 Extreme, 2nd gen (Intel Core i7-9750H, 6 cores / 12 threads,
+~45 GiB RAM), Linux, on mains power (governor `powersave`, energy preference
+`balance_performance`, platform profile `balanced`, TLP installed), 30 November 2026.
+**Build:** `--release`, one test per process, `--test-threads=1`.
+**Input:** a local `go.ttl` (95,082,995 bytes; 1,445,043 triples, 292,354 axioms,
+83,026 rules) and `wikidata-sample.nt` (1,195,131,573 bytes). The local `go.ttl` is
+**not** the dated release that CI pins, so its counts differ from CI's.
+
+### Current main (`a54bcf7`), five consecutive runs of each test
+
+| Test | Median | Range | Peak RSS (whole process) |
+|---|---|---|---|
+| `gene_ontology_full_pipeline` | 11.80 s | 11.33–11.95 s | 1,020,016–1,035,572 KB |
+| `wikidata_parse_only` (9,985,869 triples) | 31.0 s (~322k triples/s) | 30.1–32.1 s | ~3.94 million KB |
+
+Peak RSS is from `/usr/bin/time -f %M`. The load average was high when this batch
+started (just after a release build).
+
+### Three commits compared, five alternating rounds
+
+Run later the same day, in the order `c975d2d`, `4076b2a`, `a54bcf7` in each round
+(1-minute load average 2.2–3.3). `gene_ontology_full_pipeline`, median per stage in ms:
+
+| Commit | Parse | RDF→OWL | Rules | Materialisation | Total |
+|---|---|---|---|---|---|
+| `c975d2d` (2026-06-01) | 3875 | 791 | 312 | 7037 | 12240 |
+| `4076b2a` | 3940 | 843 | 426 | 7025 | 12261 |
+| `a54bcf7` | 3927 | 1227 | 429 | 5611 | 11239 |
+
+Totals per round, in ms (medians of stages need not add up to the median total):
+
+| Commit | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| `c975d2d` | 12039 | 12349 | 12778 | 12107 | 12240 |
+| `4076b2a` | 12735 | 11977 | 12338 | 12261 | 12141 |
+| `a54bcf7` | 11462 | 11670 | 11092 | 11110 | 11239 |
+
+- `c975d2d` and `4076b2a` have practically equal totals.
+- Materialisation is faster on `a54bcf7`; RDF→OWL translation is slower
+  ([#823](https://github.com/daghovland/rdf-datalog/issues/823)). The total alone hides this.
+- `c975d2d` is the earliest commit near the B10 record below that was found to build
+  (`8e8069a` and `7639870` reference files that were never committed). The machine and
+  input behind that record are not stated, so it is not directly comparable.
+
+### Other observations (not controlled comparisons)
+
+- **Earlier ThinkPad runs, 8 November 2026:** single runs gave 22.8 s for `4076b2a`,
+  and 14.8 s for `c975d2d` in a separate session. The difference did not reproduce in
+  the alternating rounds above. Power state and load were not recorded; they are a
+  suspected, unverified cause.
+- **Debug build with all tests in parallel:** the GO pipeline took 122 s, and RSS
+  figures are unusable because the tests share one process.
+- **Mac (model and commit not recorded), 8 November 2026,** one run each, release and
+  serial ([#779](https://github.com/daghovland/rdf-datalog/issues/779)): GO total
+  4.5 s with the same triple, axiom and rule counts as the local input; Wikidata parse
+  12.4 s (9,985,700 triples, ~804k triples/s).
+- **GitHub CI, 15–29 November 2026,** 26 successful jobs including PR branches: GO
+  pipeline total 10.0–17.2 s on the pinned 2026-06-19 release (at `b99d0a3`: 1,444,892
+  triples, 292,825 axioms, 83,456 rules). The tests ran in parallel
+  ([#820](https://github.com/daghovland/rdf-datalog/issues/820)).
+
+### Comparing a later run
+
+1. Check mains power and that the machine is otherwise idle.
+2. Record commit, machine, input file (size and counts) and number of runs.
+3. Run at least five times and report median and range, per stage as well as total.
+4. To compare two commits, build both first and alternate them in one session. Do not
+   rely on single runs from different sessions.
+
+---
+
 ## Bottlenecks (root-cause analysis)
 
 ### B1 — Naive forward-chaining rescans the full store every iteration (CRITICAL)
@@ -699,9 +779,11 @@ public mirrors. Add the download step to `scripts/download_test_ontologies.sh`.
 # Download large ontology files first
 bash scripts/download_test_ontologies.sh
 
-# Run all performance tests (skipped by default)
-cargo test --test performance -- --ignored --nocapture
+# Run all performance tests (skipped by default). Without --release and
+# --test-threads=1, timings are inflated and memory figures are polluted by
+# the other tests in the same process.
+cargo test --release --test performance -- --ignored --nocapture --test-threads=1
 
 # Run just the IMF suite (no download needed)
-cargo test --test performance imf -- --ignored --nocapture
+cargo test --release --test performance imf -- --nocapture --test-threads=1
 ```
