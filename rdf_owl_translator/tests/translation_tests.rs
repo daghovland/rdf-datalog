@@ -288,3 +288,61 @@ fn translate_has_value_well_formed() {
         axioms
     );
 }
+
+/// Semantics guard for #823 (the performance fix for #804's meta-annotation
+/// lookup must not change what is recovered): a two-level nested
+/// meta-annotation, reified per the W3C mapping spec's recursive `TANN` rule
+/// (`owl:Axiom` for the axiom annotation, `owl:Annotation` for each nested
+/// level), is recovered from RDF with its full depth, and only on the
+/// annotation it reifies. A second `owl:Axiom` on the same subject (with an
+/// unrelated plain annotation) and plain annotation triples on `ex:Dog` give
+/// the lookup non-matching reifications to skip.
+/// See <https://github.com/daghovland/rdf-datalog/issues/823> and #711.
+#[test]
+fn translate_nested_meta_annotations_two_levels() {
+    use owl_ontology::Annotation;
+
+    let axioms = parse_and_translate("tests/data/nestedMetaAnnotations.ttl");
+    let sub_class_anns = |super_iri: &str| -> Vec<Annotation> {
+        axioms
+            .iter()
+            .find_map(|ax| match ax {
+                Axiom::AxiomClassAxiom(ClassAxiom::SubClassOf(
+                    anns,
+                    ClassExpression::ClassName(sub),
+                    ClassExpression::ClassName(sup),
+                )) if sub.0.0 == "http://example.org/Dog" && sup.0.0 == super_iri => {
+                    Some(anns.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected SubClassOf(Dog, {super_iri}); got {axioms:?}"))
+    };
+
+    let animal = sub_class_anns("http://example.org/Animal");
+    assert_eq!(animal.len(), 1, "one axiom annotation; got {animal:?}");
+    assert_eq!(
+        animal[0].property.0.0,
+        "http://www.w3.org/2000/01/rdf-schema#label"
+    );
+    assert_eq!(animal[0].annotations.len(), 1, "got {animal:?}");
+    let meta = &animal[0].annotations[0];
+    assert_eq!(
+        meta.property.0.0,
+        "http://www.w3.org/2000/01/rdf-schema#comment"
+    );
+    assert_eq!(meta.annotations.len(), 1, "got {meta:?}");
+    let meta_meta = &meta.annotations[0];
+    assert_eq!(
+        meta_meta.property.0.0,
+        "http://www.w3.org/2000/01/rdf-schema#seeAlso"
+    );
+    assert!(meta_meta.annotations.is_empty(), "got {meta_meta:?}");
+
+    let pet = sub_class_anns("http://example.org/Pet");
+    assert_eq!(pet.len(), 1, "one axiom annotation; got {pet:?}");
+    assert!(
+        pet[0].annotations.is_empty(),
+        "the plain annotation on the second owl:Axiom must carry no meta-annotations; got {pet:?}"
+    );
+}
