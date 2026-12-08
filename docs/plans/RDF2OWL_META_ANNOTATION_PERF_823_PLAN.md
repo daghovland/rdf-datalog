@@ -85,7 +85,10 @@ Semantics guards (not ignored, pass today):
 
 ## Out of scope
 
-- `axiom_parser::get_axiom_annotations` has the same scan-per-triple shape for
-  `owl:Axiom` nodes, but it predates #804 and runs only for axiom-producing triples.
+- `axiom_parser::get_axiom_annotations` and `get_initial_declarations`' `ann_decls`
+  look up `owl:Axiom` reifications the same way. That code predates #804 and has not
+  been measured:
+  [#831](https://github.com/daghovland/rdf-datalog/issues/831).
 - The OWL→Datalog rule-generation slowdown noted in #823 (312 ms → 426 ms between
-  `c975d2d` and `4076b2a`) is in a different crate.
+  `c975d2d` and `4076b2a`) is in a different crate:
+  [#830](https://github.com/daghovland/rdf-datalog/issues/830).
