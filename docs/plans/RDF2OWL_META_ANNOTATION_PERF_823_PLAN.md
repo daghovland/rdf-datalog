@@ -21,7 +21,10 @@ those reification nodes are `owl:Axiom` nodes, which can never match. The Gene
 Ontology `go.ttl` has 131,783 `owl:Axiom` reifications and no `owl:Annotation`
 node, so none of this lookup work can produce a result there.
 
-Measurements and the profile are in the issue comment on #823.
+On `go.ttl` this examines 3,757,783 candidate reifications for 650,409 annotation
+triples, with no match, and costs about 300 ms of `rdf2owl`. The A/B measurement and
+how the time was attributed are in the
+[findings comment on #823](https://github.com/daghovland/rdf-datalog/issues/823#issuecomment-7530902381).
 
 ## Fix (to implement after review of the tests)
 
