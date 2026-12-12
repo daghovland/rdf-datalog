@@ -5,9 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request cancels that PR's previous run. Pushes to main get
+# a group per commit and are never cancelled, so main keeps its full history
+# (#820). A shared group would not do that even with cancel-in-progress false:
+# GitHub keeps only one pending run per group and cancels older pending ones.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -148,11 +152,16 @@ jobs:
   # Downloads imf.ttl and go.owl (a dated, archived release — see
   # scripts/download_test_ontologies.sh for why it's pinned rather than the
   # rolling "current" snapshot), converts go.owl to Turtle with Apache Jena's
-  # riot, and runs both ontologies' pipeline tests, all in release mode (debug
-  # is dramatically slower for Gene Ontology — 25s on a 2021 ThinkPad vs. ~2s
-  # release on a recent Mac — ubuntu-latest's 16GB/4-core runner has plenty of
-  # headroom, unlike the 3.7GB production box these used to be too risky to
-  # run on; see #559/#779).
+  # riot, and runs both ontologies' performance tests, all in release mode
+  # (debug is dramatically slower for Gene Ontology). Measured timings are in
+  # docs/plans/PERFORMANCE.md#measured-baselines-november-2026. ubuntu-latest's
+  # 16GB/4-vCPU runner has plenty of headroom, unlike the 3.7GB production box
+  # these used to be too risky to run on; see #559/#779.
+  #
+  # The tests run with --test-threads=1 so they do not compete with each other
+  # while being timed. They still share one process per step, so RSS figures
+  # include whatever earlier tests left allocated. CPU info and per-test,
+  # per-stage timings go to the job summary (#820).
   #
   # One job, not two: the dominant cost for either ontology is compiling the
   # performance test binary (and its dependency graph) in release mode, not
@@ -168,6 +177,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Record runner hardware
+        run: |
+          {
+            echo "### Runner"
+            echo '```text'
+            lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket):'
+            free -h | grep -E 'total|^Mem'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -201,8 +219,26 @@ jobs:
           rm tests/testdata/go.owl.xml
       - name: Build performance test binary (release)
         run: cargo test --test performance --release --no-run
+      # `shell: bash` adds `-o pipefail`, so a test failure is not hidden by tee.
       - name: Run IMF performance tests
-        run: cargo test --test performance --release imf -- --nocapture
+        shell: bash
+        run: |
+          cargo test --test performance --release imf -- --nocapture --test-threads=1 2>&1 \
+            | tee "$RUNNER_TEMP/perf-imf.log"
       - name: Run Gene Ontology performance tests
-        run: cargo test --test performance --release gene_ontology -- --ignored --nocapture
-
+        shell: bash
+        run: |
+          cargo test --test performance --release gene_ontology -- --ignored --nocapture --test-threads=1 2>&1 \
+            | tee "$RUNNER_TEMP/perf-gene-ontology.log"
+      # Keeps test names, section headers, timing lines, skips and failures.
+      - name: Write timings to job summary
+        if: always()
+        run: |
+          for suite in imf gene-ontology; do
+            log="$RUNNER_TEMP/perf-$suite.log"
+            [ -f "$log" ] || continue
+            echo "### Timings: $suite"
+            echo '```text'
+            grep -E '^test |^=== |^(ok|FAILED)$|[0-9]+ ms\)?$|^  Query |^  .{45} +[0-9]+  [0-9]+$|\[SKIP\]|panicked at|^test result:' "$log" || true
+            echo '```'
+          done | tee -a "$GITHUB_STEP_SUMMARY"

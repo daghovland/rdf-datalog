@@ -1,0 +1,36 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+# Prospective summary, written when the PR was opened.
+
+ghpull:825 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "ci: make performance-test measurements usable" ;
+    bl:number 825 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:820 .
+
+session:claudeSonnet55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Sonnet 5.5" .
+
+session:pr825 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeSonnet55 ;
+    prov:used ghissues:820 ;
+    prov:startedAtTime "2026-12-01T10:26:21+01:00"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-01T10:26:21+01:00"^^xsd:dateTime .
+
+session:pr825Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #820 asked for CI performance measurements that can be compared over time: serial Gene Ontology tests, runner hardware and stage timings in the job summary, and no cancelled runs on main. The shared IMF and Gene Ontology job from PR #787 was kept, so the release test binary is still compiled once. The summary is a short inline line filter, checked against real serial test output, since serial libtest prints each test name before its output. Piping through tee needs an explicit bash shell for pipefail: with an invalid input file the step exited 101 with it and 0 without it. Serial execution does not isolate memory figures, because the tests in a step still share one process." ;
+    agp:reasoningFor ghpull:825 ;
+    agp:decisionPoint session:pr825Decision ;
+    prov:wasGeneratedBy session:pr825 ;
+    prov:wasAttributedTo session:claudeSonnet55 .
+
+session:pr825Decision a agp:Decision ;
+    agp:summaryText "Push runs get a concurrency group per commit SHA, pull request runs keep a group per PR number, and cancel-in-progress is true only for pull_request events." ;
+    agp:alternative "Only set cancel-in-progress to false for main while keeping a shared group: rejected because GitHub keeps one pending run per group and cancels older pending ones, so main history would still have gaps." .

@@ -108,8 +108,11 @@ Totals per round, in ms (medians of stages need not add up to the median total):
   12.4 s (9,985,700 triples, ~804k triples/s).
 - **GitHub CI, 15–29 November 2026,** 26 successful jobs including PR branches: GO
   pipeline total 10.0–17.2 s on the pinned 2026-06-19 release (at `b99d0a3`: 1,444,892
-  triples, 292,825 axioms, 83,456 rules). The tests ran in parallel
-  ([#820](https://github.com/daghovland/rdf-datalog/issues/820)).
+  triples, 292,825 axioms, 83,456 rules). In these jobs the Gene Ontology tests ran
+  in parallel, so do not compare them with later, serial CI timings. The job now runs
+  them with `--test-threads=1` and writes runner CPU info and timings to the job
+  summary ([#820](https://github.com/daghovland/rdf-datalog/issues/820)). Unlike the
+  local runs above, each CI test step is still one process for all its tests.
 
 ### Comparing a later run
 
