@@ -426,15 +426,98 @@ fn build_annotations(
     map
 }
 
-/// Work done by [`build_annotations`], exposed so the regression tests for
-/// [#823](https://github.com/daghovland/rdf-datalog/issues/823) can assert
-/// on how much the meta-annotation lookup does, independent of wall-clock
-/// timing. See `docs/plans/RDF2OWL_META_ANNOTATION_PERF_823_PLAN.md`.
+/// Work done by [`build_annotations`]: how many reification nodes the
+/// meta-annotation lookup looked at.
+///
+/// Why this exists ([#823](https://github.com/daghovland/rdf-datalog/issues/823)):
+/// the first version of the meta-annotation lookup ([#804]) scanned every
+/// `owl:annotatedSource` reification of the annotated subject once per
+/// annotation triple. On the Gene Ontology that examined 3,757,783 candidates
+/// (all `owl:Axiom` nodes) for 650,409 annotation triples and found nothing,
+/// about 300 ms of `rdf2owl`. The counter lets tests assert on that work
+/// deterministically instead of on wall-clock time.
+///
+/// Downsides: it widens this module's internals with a diagnostic-only value
+/// (it is only read by tests and the `debug` log line in `build_annotations`),
+/// and it adds one `+= 1` per candidate. It can be removed, together with the
+/// tests that read it, if that is judged too costly. See
+/// `docs/plans/RDF2OWL_META_ANNOTATION_PERF_823_PLAN.md`.
+///
+/// [#804]: https://github.com/daghovland/rdf-datalog/pull/804
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AnnotationBuildStats {
-    /// Number of candidate reification nodes examined while looking for the
-    /// `owl:Annotation` node (if any) that reifies an annotation triple.
+    /// Reification nodes looked at: each `owl:Annotation` node once while
+    /// building the [`MetaAnnotationIndex`], plus each node returned by an
+    /// index lookup.
     pub reification_candidates_examined: usize,
+}
+
+/// `owl:Annotation` reification nodes, keyed by the
+/// `(owl:annotatedSource, owl:annotatedProperty, owl:annotatedTarget)` triple
+/// they reify. Built once per translation by [`MetaAnnotationIndex::build`].
+///
+/// Why this exists ([#823](https://github.com/daghovland/rdf-datalog/issues/823)):
+/// the [`meta_annotations`] lookup used to scan, for each annotation triple,
+/// all `owl:annotatedSource` reifications of its subject. Almost all of them
+/// are `owl:Axiom` nodes, which can never match, so GO paid 3,757,783
+/// candidate checks for nothing. Looking the reified triple up in this map
+/// costs one hash lookup, and nothing at all when there are no
+/// `owl:Annotation` nodes.
+///
+/// Downsides: one map entry (a key of three ids plus a `Vec` of node ids) per
+/// `owl:Annotation` node is held for the duration of the translation, and the
+/// build is one extra pass over the `rdf:type owl:Annotation` triples. If that
+/// is measured to cost more than it saves, the index can be removed and the
+/// scan restored.
+struct MetaAnnotationIndex {
+    reifications: HashMap<(GraphElementId, GraphElementId, GraphElementId), Vec<GraphElementId>>,
+}
+
+impl MetaAnnotationIndex {
+    fn build(datastore: &Datastore, ids: &WellKnownIds, stats: &mut AnnotationBuildStats) -> Self {
+        let mut reifications: HashMap<_, Vec<GraphElementId>> = HashMap::new();
+        for type_tr in
+            datastore.get_triples_with_object_predicate(ids.owl_annotation_id, ids.rdf_type_id)
+        {
+            stats.reification_candidates_examined += 1;
+            let node = type_tr.subject;
+            // An owl:Annotation node with several sources, properties or
+            // targets reifies every combination, as the old scan did.
+            for source in
+                datastore.get_triples_with_subject_predicate(node, ids.owl_annotated_source_id)
+            {
+                for property in datastore
+                    .get_triples_with_subject_predicate(node, ids.owl_annotated_property_id)
+                {
+                    for target in datastore
+                        .get_triples_with_subject_predicate(node, ids.owl_annotated_target_id)
+                    {
+                        reifications
+                            .entry((source.obj, property.obj, target.obj))
+                            .or_default()
+                            .push(node);
+                    }
+                }
+            }
+        }
+        MetaAnnotationIndex { reifications }
+    }
+
+    /// The `owl:Annotation` nodes that reify `(subject, property, obj)`.
+    fn reifications_of(
+        &self,
+        subject: GraphElementId,
+        property: GraphElementId,
+        obj: GraphElementId,
+        stats: &mut AnnotationBuildStats,
+    ) -> &[GraphElementId] {
+        let found = self
+            .reifications
+            .get(&(subject, property, obj))
+            .map_or(&[][..], Vec::as_slice);
+        stats.reification_candidates_examined += found.len();
+        found
+    }
 }
 
 fn build_annotations_with_stats(
@@ -447,6 +530,7 @@ fn build_annotations_with_stats(
     AnnotationBuildStats,
 ) {
     let mut stats = AnnotationBuildStats::default();
+    let index = MetaAnnotationIndex::build(datastore, ids, &mut stats);
     let mut map: HashMap<GraphElementId, Vec<Annotation>> = HashMap::new();
 
     for (&ann_prop_id, ann_prop) in annotation_properties {
@@ -456,7 +540,7 @@ fn build_annotations_with_stats(
             let ann_value = create_annotation_value(individuals, tr.obj, obj_gel);
             let nested = meta_annotations(
                 datastore,
-                ids,
+                &index,
                 annotation_properties,
                 individuals,
                 annotated_obj,
@@ -492,7 +576,7 @@ fn build_annotations_with_stats(
 #[allow(clippy::too_many_arguments)]
 fn meta_annotations(
     datastore: &Datastore,
-    ids: &WellKnownIds,
+    index: &MetaAnnotationIndex,
     annotation_properties: &HashMap<GraphElementId, AnnotationProperty>,
     individuals: &HashMap<GraphElementId, Individual>,
     subject: GraphElementId,
@@ -501,33 +585,14 @@ fn meta_annotations(
     stats: &mut AnnotationBuildStats,
 ) -> Vec<Annotation> {
     let mut result = Vec::new();
-    for src_tr in datastore.get_triples_with_object_predicate(subject, ids.owl_annotated_source_id)
-    {
-        stats.reification_candidates_examined += 1;
-        let reification = src_tr.subject;
-        let is_reification_of_this_triple = datastore.contains_triple(&Triple {
-            subject: reification,
-            predicate: ids.rdf_type_id,
-            obj: ids.owl_annotation_id,
-        }) && datastore.contains_triple(&Triple {
-            subject: reification,
-            predicate: ids.owl_annotated_property_id,
-            obj: ann_prop_id,
-        }) && datastore.contains_triple(&Triple {
-            subject: reification,
-            predicate: ids.owl_annotated_target_id,
-            obj,
-        });
-        if !is_reification_of_this_triple {
-            continue;
-        }
+    for &reification in index.reifications_of(subject, ann_prop_id, obj, stats) {
         for (&meta_prop_id, meta_prop) in annotation_properties {
             for tr in datastore.get_triples_with_subject_predicate(reification, meta_prop_id) {
                 let obj_gel = datastore.resources.get_graph_element(tr.obj);
                 let meta_value = create_annotation_value(individuals, tr.obj, obj_gel);
                 let nested = meta_annotations(
                     datastore,
-                    ids,
+                    index,
                     annotation_properties,
                     individuals,
                     reification,
@@ -1270,7 +1335,6 @@ mod tests {
     /// `owl:annotatedSource` reification of the annotated subject once per
     /// annotation triple on that subject: `n * n` candidates for this input.
     #[test]
-    #[ignore = "red phase for #823: meta-annotation lookup scans owl:Axiom reifications; https://github.com/daghovland/rdf-datalog/issues/823"]
     fn meta_annotation_lookup_examines_no_candidates_without_owl_annotation_nodes() {
         let n = 20;
         let (ds, ids) = go_shaped(n);
@@ -1300,7 +1364,6 @@ mod tests {
     /// triples examines all `n` reifications (`n * n` candidates). See the
     /// plan doc for what counts as a candidate.
     #[test]
-    #[ignore = "red phase for #823: meta-annotation lookup is quadratic per subject; https://github.com/daghovland/rdf-datalog/issues/823"]
     fn meta_annotation_lookup_work_is_linear_in_owl_annotation_nodes() {
         let n = 20;
         let mut ds = Datastore::new(1_000);
@@ -1344,5 +1407,86 @@ mod tests {
             2 * n,
             stats.reification_candidates_examined
         );
+    }
+
+    fn rss_kb() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix("VmRSS:"))
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Cost of the [`MetaAnnotationIndex`] on an input with many
+    /// `owl:Annotation` nodes ([#823](https://github.com/daghovland/rdf-datalog/issues/823)):
+    /// entries, build time, resident-memory growth, and the cost of the work
+    /// counter per lookup. Prints numbers, asserts nothing about time.
+    /// Run: `cargo test --release -p rdf-owl-translator --lib index_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement, prints numbers; https://github.com/daghovland/rdf-datalog/issues/823"]
+    fn meta_annotation_index_cost() {
+        for n in [100_000usize, 1_000_000] {
+            let mut ds = Datastore::new((6 * n) as u32);
+            let ids = WellKnownIds::new(&mut ds.resources);
+            let source = iri(&mut ds, "http://example.org/S");
+            let property = iri(&mut ds, RDFS_LABEL_IRI);
+            let mut nodes = Vec::with_capacity(n);
+            let mut keys = Vec::with_capacity(n);
+            for i in 0..n {
+                let target = lit(&mut ds, format!("v{i}"));
+                nodes.push(reify(
+                    &mut ds,
+                    &ids,
+                    ids.owl_annotation_id,
+                    (source, property, target),
+                ));
+                keys.push(target);
+            }
+
+            let rss_before = rss_kb();
+            let mut stats = AnnotationBuildStats::default();
+            let t = std::time::Instant::now();
+            let index = MetaAnnotationIndex::build(&ds, &ids, &mut stats);
+            let build = t.elapsed();
+            let rss_after = rss_kb();
+            assert_eq!(index.reifications.len(), n);
+            // size_of x capacity: bucket = key (3 ids) + Vec header, plus one
+            // control byte; each Vec also owns a heap allocation of one id
+            // (the allocator rounds that up, typically to 16-24 bytes).
+            let bucket = std::mem::size_of::<(
+                (GraphElementId, GraphElementId, GraphElementId),
+                Vec<GraphElementId>,
+            )>();
+            let table = index.reifications.capacity() * (bucket + 1);
+            println!(
+                "n={n}: entries={} build={build:?} rss_delta={} KB \
+                 table(size_of x capacity)={} KB + {} vec allocations",
+                index.reifications.len(),
+                rss_after.saturating_sub(rss_before),
+                table / 1024,
+                index.reifications.len(),
+            );
+
+            // Counter overhead: the same n lookups with and without it.
+            let t = std::time::Instant::now();
+            let mut hits = 0usize;
+            for &k in &keys {
+                hits += index
+                    .reifications
+                    .get(&(source, property, k))
+                    .map_or(0, Vec::len);
+            }
+            let plain = t.elapsed();
+            let mut stats = AnnotationBuildStats::default();
+            let t = std::time::Instant::now();
+            for &k in &keys {
+                hits += index.reifications_of(source, property, k, &mut stats).len();
+            }
+            let counted = t.elapsed();
+            assert_eq!(stats.reification_candidates_examined, n);
+            println!("n={n}: {n} lookups plain={plain:?} counted={counted:?} (hits {hits})");
+            let _ = nodes;
+        }
     }
 }
