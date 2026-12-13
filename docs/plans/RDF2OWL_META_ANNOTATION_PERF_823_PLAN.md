@@ -26,29 +26,31 @@ triples, with no match, and costs about 300 ms of `rdf2owl`. The A/B measurement
 how the time was attributed are in the
 [findings comment on #823](https://github.com/daghovland/rdf-datalog/issues/823#issuecomment-7530902381).
 
-## Fix (to implement after review of the tests)
+## Fix
 
-Build an index of meta-annotation reifications once, before the loop over
-annotation triples:
+`MetaAnnotationIndex` (in `class_expression_parser.rs`) is built once at the start of
+`build_annotations_with_stats`:
 
-- Read the `(r rdf:type owl:Annotation)` triples once (one object+predicate index
+- It reads the `(r rdf:type owl:Annotation)` triples once (one object+predicate index
   lookup).
-- For each such `r`, read its `owl:annotatedSource`, `owl:annotatedProperty` and
-  `owl:annotatedTarget`, and record `r` under the key `(source, property, target)`.
-- In `meta_annotations`, look up `(subject, property, value)` in that map instead of
-  scanning `owl:annotatedSource` triples. When the map is empty (as for GO) the
-  lookup does no work at all.
+- For each such `r` it reads the `owl:annotatedSource`, `owl:annotatedProperty` and
+  `owl:annotatedTarget` objects and records `r` under every `(source, property,
+  target)` combination (a malformed node with several of one kind matches each, as the
+  old scan did).
+- `meta_annotations` looks `(subject, property, value)` up in that map instead of
+  scanning `owl:annotatedSource` triples. With no `owl:Annotation` node the map is
+  empty and the lookup does no work.
 
-The recursion over nested meta-annotations stays as it is; only the lookup of the
-reification node changes. Malformed reifications (an `owl:Annotation` node with
-several sources, properties or targets) keep today's behaviour: each combination
-that is present matches.
+The recursion over nested meta-annotations is unchanged; only the lookup of the
+reification node changed.
 
-This choice is fixed by the first new test below, which requires **zero**
-candidates when no `owl:Annotation` node exists. A fix that only narrows the scan
-(for example via an `owl:annotatedTarget` index) would be linear but would still
-examine `owl:Axiom` candidates and fail that test. If the reviewer prefers such a
-fix, the test should be relaxed first.
+The index and the counter (`AnnotationBuildStats`, `build_annotations_with_stats`) have
+comments at the code saying why they exist and what they cost. Downsides: one map entry
+per `owl:Annotation` node is held during translation, there is one extra pass over the
+`rdf:type owl:Annotation` triples, and the counter widens the module's internals with a
+value that only tests and a `debug` log line read. Both can be removed if they are
+measured to cost more than they save. The first test below requires **zero** candidates
+without `owl:Annotation` nodes, so a fix that merely narrowed the scan would not pass it.
 
 ## What is counted
 
@@ -63,8 +65,7 @@ moving the scan outside the counter, so the index construction is counted too.
 
 ## Tests
 
-Red phase (ignored with a reason that links #823), in
-`rdf_owl_translator/src/class_expression_parser.rs`:
+In `rdf_owl_translator/src/class_expression_parser.rs`:
 
 - `meta_annotation_lookup_examines_no_candidates_without_owl_annotation_nodes` — a
   GO-shaped input (one class, 20 annotation triples each reified by an `owl:Axiom`
@@ -82,6 +83,25 @@ Semantics guards (not ignored, pass today):
   on a `SubClassOf` axiom is recovered at full depth, and a second `owl:Axiom` on
   the same subject gets no meta-annotation.
 - The existing round trip `tests/owl_to_rdf_integration.rs::meta_annotation_round_trips_through_rdf`.
+
+## Cost measurement
+
+`meta_annotation_index_cost` (ignored, a measurement that prints numbers) builds the
+index over 100k and 1M `owl:Annotation` nodes and reports entries, build time, resident
+memory growth, and the time of lookups with and without the counter. Release build,
+ThinkPad, on battery (see the note in [PERFORMANCE.md](PERFORMANCE.md)), one run:
+
+| `owl:Annotation` nodes | Entries | Build | RSS growth | Table (`size_of` × capacity) |
+|---|---|---|---|---|
+| 100,000 | 100,000 | 49 ms | 10.5 MB | 4.6 MB + 100,000 one-element `Vec`s |
+| 1,000,000 | 1,000,000 | 733 ms | 126 MB | 73 MB + 1,000,000 one-element `Vec`s |
+
+That is roughly 125 bytes per entry in RSS (table, one heap allocation per `Vec`, and
+memory freed by rehashing but still resident). Gene Ontology has no `owl:Annotation`
+node, so there the index is empty. The counter was not measurable: 1,000,000 lookups
+took 62 ms without it and 72 ms with it (100,000: 3.0 ms and 1.7 ms), the second pass
+over the same keys being the noisier effect. Whole-pipeline numbers are in
+[PERFORMANCE.md](PERFORMANCE.md).
 
 ## Out of scope
 

@@ -111,6 +111,30 @@ Totals per round, in ms (medians of stages need not add up to the median total):
   triples, 292,825 axioms, 83,456 rules). The tests ran in parallel
   ([#820](https://github.com/daghovland/rdf-datalog/issues/820)).
 
+### RDF→OWL meta-annotation lookup, `f280051` against `efd81f4` ([#823](https://github.com/daghovland/rdf-datalog/issues/823))
+
+`rdf2owl` looked up meta-annotations by scanning every `owl:annotatedSource`
+reification per annotation triple (3,757,783 candidates on GO, none matching).
+`efd81f4` indexes the `owl:Annotation` nodes once instead; see
+[RDF2OWL_META_ANNOTATION_PERF_823_PLAN.md](RDF2OWL_META_ANNOTATION_PERF_823_PLAN.md).
+
+**Conditions: not the mains-power setup used above.** ThinkPad X1 Extreme, on
+**battery** (`AC/online`=0 in all 28 runs; the 25 minutes spent waiting for mains
+did not help), governor `powersave`, 1-minute load 1.3–1.9. Release, one process
+per run, `--test-threads=1`, local `go.ttl`, separate target dir per commit, 14
+alternating rounds (base first). Counts identical in every run: 1,445,043 triples,
+292,354 axioms, 83,026 rules. Median per stage in ms (range):
+
+| Commit | Parse | RDF→OWL | Rules | Materialisation | Total |
+|---|---|---|---|---|---|
+| `f280051` (before) | 4115 (3763–4726) | 1374 (1115–1842) | 469 (407–556) | 5718 (5365–6123) | 11778 (10883–12805) |
+| `efd81f4` (index) | 4220 (3846–5283) | 1002 (869–1279) | 480 (430–534) | 5652 (5268–6381) | 11402 (10473–13182) |
+
+RDF→OWL is 372 ms (27%) lower; the other stages overlap. The absolute numbers are
+slower than the mains runs above and the ranges are wide, so only the difference is
+informative. A rerun on mains is needed before comparing with the table of three
+commits above.
+
 ### Comparing a later run
 
 1. Check mains power and that the machine is otherwise idle.
