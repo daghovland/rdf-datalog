@@ -300,7 +300,7 @@ fn copy_dataset_to(src: &dag_rdf::Datastore, dst: &mut dag_rdf::Datastore) {
 /// Translate quads from the default graph of `src` into `dst` IDs, using
 /// `target_graph_id` as the graph slot.  Resources are interned into `dst`
 /// if not already present.  Quads are NOT added to `dst`.
-fn translate_default_graph_quads(
+pub(crate) fn translate_default_graph_quads(
     src: &dag_rdf::Datastore,
     dst: &mut dag_rdf::Datastore,
     target_graph_id: GraphElementId,

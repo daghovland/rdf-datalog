@@ -14,15 +14,17 @@ Contact: hovlanddag@gmail.com
 
 use crate::{
     AppState,
+    graph_store::translate_default_graph_quads,
     persistence::{LogEntry, to_repr},
+    reasoner_delta::apply_reasoner_delta,
 };
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use dag_rdf::ingress::DEFAULT_GRAPH_ELEMENT_ID;
 use dag_rdf::{Datastore, GraphElement, GraphElementId, IriReference, RdfResource};
-use dag_rdf::{ingress::DEFAULT_GRAPH_ELEMENT_ID, ingress::Quad};
 use std::{collections::HashMap, io::Cursor};
 
 /// Validate that `iri` is an absolute IRI (has a syntactically valid scheme).
@@ -127,21 +129,24 @@ pub async fn upload_turtle(
         }
     };
 
-    // Copy parsed triples from tmp into the real store's target graph.
-    let quads: Vec<_> = tmp
-        .named_graphs
-        .get_graph(DEFAULT_GRAPH_ELEMENT_ID)
-        .collect();
-    for q in quads {
-        let s = store.add_resource(tmp.resources.get_graph_element(q.subject).clone());
-        let p = store.add_resource(tmp.resources.get_graph_element(q.predicate).clone());
-        let o = store.add_resource(tmp.resources.get_graph_element(q.obj).clone());
-        store.named_graphs.add_quad(Quad {
-            triple_id: target_graph_id,
-            subject: s,
-            predicate: p,
-            obj: o,
-        });
+    // Translate parsed triples from tmp into the real store's target graph.
+    // Routed through the active reasoner (if any) so inferences over
+    // uploaded data materialize immediately, the same way every other
+    // insertion path does -- see
+    // [#775](https://github.com/daghovland/rdf-datalog/issues/775), the
+    // follow-up to [#774](https://github.com/daghovland/rdf-datalog/issues/774)
+    // which fixed the equivalent bug for CLEAR/DROP.
+    let new_quads = translate_default_graph_quads(&tmp, &mut store, target_graph_id);
+    let reasoner_slot = state.reasoner.read().await;
+    if let Some(ref reasoner_arc) = *reasoner_slot {
+        let mut reasoner = reasoner_arc.lock().await;
+        if let Err(e) = apply_reasoner_delta(&mut reasoner, &mut store, &[], &new_quads) {
+            return e.into_response();
+        }
+    } else {
+        for q in new_quads {
+            store.named_graphs.add_quad(q);
+        }
     }
 
     (StatusCode::OK, "Data uploaded successfully").into_response()
