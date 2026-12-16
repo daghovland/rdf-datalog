@@ -132,6 +132,14 @@ jobs:
   # time. Deliberately unconditional (not gated on `paths:`) since the file's
   # correctness can also depend on other deploy/ changes (e.g. env vars it
   # references), and the check itself is a single fast docker run.
+  #
+  # Pulled from the AWS ECR Public Gallery mirror, not Docker Hub directly
+  # (#838): shared GitHub-hosted runners share a small pool of egress IPs,
+  # which Docker Hub's anonymous-pull rate limit throttles hard enough that
+  # pulls started failing outright with a misleading "authentication
+  # required" error, unconditionally, unrelated to any Caddyfile content.
+  # public.ecr.aws/docker/library/* mirrors Docker Official Images (caddy
+  # included) with no such limit and no login step needed.
   caddyfile-validate:
     name: Caddyfile Validate
     runs-on: ubuntu-latest
@@ -142,7 +150,7 @@ jobs:
           docker run --rm \
             -v "${{ github.workspace }}/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -e PUBLIC_DOMAIN=dagalog.example.com \
-            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            public.ecr.aws/docker/library/caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   # ── Performance tests (IMF + Gene Ontology) ─────────────────────────────────
   # Downloads imf.ttl and go.owl (a dated, archived release — see
