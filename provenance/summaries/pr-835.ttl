@@ -1,0 +1,38 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+# Timestamps below are real (from `git log
+# 137620d37b2f5ad2789f98b0d733903c098ed5d6..HEAD` on branch
+# 426-subclass-unsafe-fallback).
+
+ghpull:835 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rdf_owl_translator: reject malformed owl:oneOf/hasValue/hasSelf instead of unsound owl:Thing fallback (#426)" ;
+    bl:number 835 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:426 .
+
+session:claudeSonnet5 a prov:SoftwareAgent ;
+    rdfs:label "Claude Sonnet 5" .
+
+session:pr835 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeSonnet5 ;
+    prov:used ghissues:426 ;
+    prov:startedAtTime "2026-12-16T20:32:30Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-16T20:32:30Z"^^xsd:dateTime .
+
+session:pr835Summary a agp:TranscriptSummary ;
+    agp:summaryText "The task brief handed to this session described #426's *original* issue body: a polarity-aware fix (subclass position -> owl:Nothing, superclass/equivalent -> owl:Thing) for the owl:Thing fallback on malformed owl:oneOf/owl:hasValue. Before writing any code, re-read the live GitHub issue rather than trusting the brief, and found Dag had revised #426's scope in a later comment: default behaviour changes to outright rejection (Err) rather than any Thing/Nothing approximation, with the polarity-aware fix demoted to an opt-in 'lenient mode' left for a follow-up. A plan doc for exactly this revised scope (docs/plans/OWL_AXIOM_REJECTION_426_PLAN.md) already existed on main, merged separately from this PR. Implemented that plan's default-reject design: ClassExprBuilder's closure type changed from returning ClassExpression to Result<ClassExpression, TranslatorError>, threaded through the existing Result-returning call chain that already propagated other malformed-input errors end-to-end. Also folded owl:hasSelf's non-boolean/false fallback into the same fix, since Dag's revision comment explicitly broadened scope to 'any other structurally-invalid class expression', not just the two shapes #426's title named." ;
+    agp:decisionPoint session:pr835Decision ;
+    agp:reasoningFor ghpull:835 ;
+    prov:wasGeneratedBy session:pr835 ;
+    prov:wasAttributedTo session:claudeSonnet5 .
+
+session:pr835Decision a agp:Decision ;
+    agp:summaryText "Implemented default-reject (Err on malformed owl:oneOf/hasValue/hasSelf) as the sole behaviour change in this PR, matching the plan doc's §3 and leaving its §4 (opt-in lenient polarity-aware Thing/Nothing fallback) to a separate follow-up issue (#836)." ;
+    agp:alternative "The task brief asked for the polarity-aware Thing/Nothing fix directly as the default. Rejected once the live issue showed Dag had explicitly moved away from that as a default, citing uncertainty about whether a per-axiom-sound approximation still holds for the materialised program as a whole once stratified negation is in the picture -- an argument that specifically favours rejection over a 'safe-seeming' approximation, which this PR follows rather than the stale brief." .
