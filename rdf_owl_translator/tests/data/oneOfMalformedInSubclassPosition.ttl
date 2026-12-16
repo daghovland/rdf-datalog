@@ -1,0 +1,16 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://example.org/> .
+
+# Regression/fix coverage for #426: an owl:oneOf list whose only member is
+# malformed (a literal instead of an individual), used in SUBCLASS position.
+# Under the old warn-and-approximate behaviour this resolved to owl:Thing,
+# producing `owl:Thing rdfs:subClassOf :B` — unsound, since under OWL-RL
+# materialisation that asserts :B holds for every individual in the store.
+# Per the revised scope of #426, this must now make translation fail
+# (Err), not silently approximate.
+:B a owl:Class .
+
+[ a owl:Class ; owl:oneOf ( "not an individual" ) ] rdfs:subClassOf :B .
+
+:i a :C .

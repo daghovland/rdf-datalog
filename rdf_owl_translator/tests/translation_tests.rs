@@ -11,10 +11,22 @@ Contact: hovlanddag@gmail.com
 
 use dag_rdf::Datastore;
 use owl_ontology::{Axiom, ClassAxiom, ClassExpression, Individual};
-use rdf_owl_translator::rdf2owl;
+use rdf_owl_translator::{TranslatorError, rdf2owl};
 use std::fs::File;
 use std::io::BufReader;
 use turtle::parse_turtle;
+
+/// Like [`parse_and_translate`] but returns the `rdf2owl` `Result` instead of
+/// `.expect()`-ing success, for fixtures expected to be rejected.
+fn parse_and_translate_result(
+    path: &str,
+) -> Result<owl_ontology::OntologyDocument, TranslatorError> {
+    let file = File::open(path).unwrap_or_else(|_| panic!("Cannot open {}", path));
+    let reader = BufReader::new(file);
+    let mut datastore = Datastore::new(100_000);
+    parse_turtle(&mut datastore, reader).expect("Turtle parse failed");
+    rdf2owl(&mut datastore)
+}
 
 fn parse_and_translate(path: &str) -> Vec<Axiom> {
     let file = File::open(path).unwrap_or_else(|_| panic!("Cannot open {}", path));
@@ -170,40 +182,22 @@ fn translate_one_of_skips_malformed_member() {
     );
 }
 
-/// Fix coverage for #363: an `owl:oneOf` list whose *only* member is
-/// malformed must not silently collapse to an empty `ObjectOneOf` (which
-/// denotes the empty class — a much bigger silent semantic change than
-/// skipping one bad member out of several). It falls back to `owl:Thing`
-/// instead, with a `log::warn!` (not mechanically asserted here).
+/// Fix coverage for #426 (revised scope): an `owl:oneOf` list whose *only*
+/// member is malformed must not silently collapse to an empty `ObjectOneOf`
+/// (which denotes the empty class) nor approximate to `owl:Thing` (which is
+/// unsound when the surrounding axiom later puts this class expression in
+/// subclass position — see `translate_one_of_malformed_subclass_position_rejects`
+/// below). Per Dag's revised scope on #426, the default behavior is now to
+/// reject the whole translation (`Err`) rather than silently approximate.
+/// Previously (pre-#426) this fell back to `owl:Thing` with a `log::warn!`.
 #[test]
-fn translate_one_of_falls_back_to_owl_thing_when_all_members_malformed() {
-    let axioms = parse_and_translate("tests/data/oneOfAllMembersMalformed.ttl");
-    let falls_back_to_thing = axioms.iter().any(|ax| match ax {
-        Axiom::AxiomClassAxiom(ClassAxiom::EquivalentClasses(_, ces)) => {
-            ces.iter().any(|ce| match ce {
-                ClassExpression::ClassName(class) => {
-                    class.0.0 == "http://www.w3.org/2002/07/owl#Thing"
-                }
-                _ => false,
-            })
-        }
-        _ => false,
-    });
+fn translate_one_of_all_members_malformed_rejects_by_default() {
+    let result = parse_and_translate_result("tests/data/oneOfAllMembersMalformed.ttl");
     assert!(
-        falls_back_to_thing,
-        "Expected the all-malformed owl:oneOf to fall back to owl:Thing, got: {:?}",
-        axioms
-    );
-    let has_empty_one_of = axioms.iter().any(|ax| match ax {
-        Axiom::AxiomClassAxiom(ClassAxiom::EquivalentClasses(_, ces)) => ces
-            .iter()
-            .any(|ce| matches!(ce, ClassExpression::ObjectOneOf(v) if v.is_empty())),
-        _ => false,
-    });
-    assert!(
-        !has_empty_one_of,
-        "Did not expect an empty ObjectOneOf, got: {:?}",
-        axioms
+        matches!(result, Err(TranslatorError::MalformedClassExpression(_))),
+        "Expected Err(MalformedClassExpression) for an owl:oneOf with no valid \
+         individual members left, got: {:?}",
+        result.map(|doc| doc.ontology.axioms)
     );
 }
 
@@ -231,38 +225,69 @@ fn translate_one_of_well_formed() {
     assert_eq!(individuals.len(), 2, "Expected both members present");
 }
 
-/// Fix coverage for #363: an `owl:hasValue` restriction on an object
-/// property whose `owl:hasValue` object is (malformed) a literal must not
-/// panic the translation. The restriction falls back to `owl:Thing` for that
-/// class expression (with a `log::warn!`, not mechanically asserted here).
+/// Fix coverage for #426 (revised scope): an `owl:hasValue` restriction on
+/// an object property whose `owl:hasValue` object is (malformed) a literal
+/// must make translation fail (`Err`), not silently approximate to
+/// `owl:Thing` (unsound in subclass position — see
+/// `translate_has_value_malformed_subclass_position_rejects` below).
+/// Previously (pre-#426) this fell back to `owl:Thing` with a `log::warn!`.
 #[test]
-fn translate_has_value_falls_back_to_owl_thing_on_malformed_object() {
-    let axioms = parse_and_translate("tests/data/hasValueMalformedObjectProperty.ttl");
-    let falls_back_to_thing = axioms.iter().any(|ax| match ax {
-        Axiom::AxiomClassAxiom(ClassAxiom::SubClassOf(_, _, ClassExpression::ClassName(class))) => {
-            class.0.0 == "http://www.w3.org/2002/07/owl#Thing"
-        }
-        _ => false,
-    });
+fn translate_has_value_malformed_object_rejects_by_default() {
+    let result = parse_and_translate_result("tests/data/hasValueMalformedObjectProperty.ttl");
     assert!(
-        falls_back_to_thing,
-        "Expected the malformed owl:hasValue restriction to fall back to owl:Thing, got: {:?}",
-        axioms
+        matches!(result, Err(TranslatorError::MalformedClassExpression(_))),
+        "Expected Err(MalformedClassExpression) for an owl:hasValue restriction whose \
+         value is not a valid individual, got: {:?}",
+        result.map(|doc| doc.ontology.axioms)
     );
-    let has_value_restriction = axioms.iter().any(|ax| {
-        matches!(
-            ax,
-            Axiom::AxiomClassAxiom(ClassAxiom::SubClassOf(
-                _,
-                _,
-                ClassExpression::ObjectHasValue(_, _)
-            ))
-        )
-    });
+}
+
+/// Reproduction from #426's original bug report, now under the revised
+/// (default-reject) scope: `[ owl:oneOf ( "not an individual" ) ] rdfs:subClassOf :B .`
+/// Under the OLD warn-and-approximate behaviour, this resolved to
+/// `owl:Thing rdfs:subClassOf :B`, which under OWL-RL materialisation
+/// asserts `:B` holds for every individual in the store — a silent
+/// soundness bug. Translation must now fail outright instead.
+#[test]
+fn translate_one_of_malformed_subclass_position_rejects() {
+    let result = parse_and_translate_result("tests/data/oneOfMalformedInSubclassPosition.ttl");
     assert!(
-        !has_value_restriction,
-        "Did not expect an ObjectHasValue restriction from a malformed owl:hasValue object, got: {:?}",
-        axioms
+        matches!(result, Err(TranslatorError::MalformedClassExpression(_))),
+        "Expected Err(MalformedClassExpression) for a malformed owl:oneOf in \
+         subclass position, got: {:?}",
+        result.map(|doc| doc.ontology.axioms)
+    );
+}
+
+/// Mirror of `translate_one_of_malformed_subclass_position_rejects` for
+/// `owl:hasValue`, proving the fix isn't accidentally `oneOf`-specific.
+#[test]
+fn translate_has_value_malformed_subclass_position_rejects() {
+    let result = parse_and_translate_result(
+        "tests/data/hasValueMalformedObjectPropertySubclassPosition.ttl",
+    );
+    assert!(
+        matches!(result, Err(TranslatorError::MalformedClassExpression(_))),
+        "Expected Err(MalformedClassExpression) for a malformed owl:hasValue in \
+         subclass position, got: {:?}",
+        result.map(|doc| doc.ontology.axioms)
+    );
+}
+
+/// `owl:hasSelf` whose value is not a recognised boolean lexical form at
+/// all (as opposed to `hasSelfNumericLexicalForm.ttl`'s XSD-legal `"1"`)
+/// is also a structurally invalid class expression per Dag's revised scope
+/// on #426 ("or any other structurally-invalid class expression
+/// `class_expression_parser.rs` currently papers over") — previously this
+/// fell back to `owl:Thing` with a `log::warn!`; it must now reject.
+#[test]
+fn translate_has_self_malformed_lexical_form_rejects() {
+    let result = parse_and_translate_result("tests/data/hasSelfMalformedLexicalForm.ttl");
+    assert!(
+        matches!(result, Err(TranslatorError::MalformedClassExpression(_))),
+        "Expected Err(MalformedClassExpression) for owl:hasSelf with an \
+         unrecognised lexical form, got: {:?}",
+        result.map(|doc| doc.ontology.axioms)
     );
 }
 

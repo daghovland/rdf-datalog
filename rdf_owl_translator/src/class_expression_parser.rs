@@ -543,8 +543,22 @@ fn is_owl_axiom_predicate(pred_id: GraphElementId, ids: &WellKnownIds) -> bool {
 
 /// Callback type for lazily building a [`ClassExpression`] once all its
 /// dependencies have been resolved via topological sort.
-type ClassExprBuilder =
-    Box<dyn Fn(&OntologyDeclarations, &dag_rdf::GraphElementManager) -> ClassExpression>;
+///
+/// Returns `Err(TranslatorError::MalformedClassExpression)` when the node's
+/// asserted shape is structurally invalid (an `owl:oneOf` list with no
+/// valid individual members, an `owl:hasValue` restriction whose value
+/// isn't a valid individual, or an `owl:hasSelf` restriction whose value
+/// isn't a recognised boolean `true`) — see
+/// <https://github.com/daghovland/rdf-datalog/issues/426>. Translation
+/// rejects the whole document on such input rather than approximating with
+/// `owl:Thing`, since that approximation is unsound whenever the malformed
+/// expression is later referenced from subclass position.
+type ClassExprBuilder = Box<
+    dyn Fn(
+        &OntologyDeclarations,
+        &dag_rdf::GraphElementManager,
+    ) -> Result<ClassExpression, TranslatorError>,
+>;
 
 /// A lazily-built anonymous node (either an `owl:Class` or `owl:Restriction`
 /// blank node) with its dependency set.  All nodes are collected into one list
@@ -611,36 +625,37 @@ fn collect_anon_class_exprs(
         let pred_id = defining_tr.predicate;
         let obj_id = defining_tr.obj;
 
-        let (predecessors, builder): (Vec<GraphElementId>, ClassExprBuilder) = if pred_id
-            == ids.owl_complement_of_id
-        {
-            let dep = obj_id;
-            let preds = if is_anon_blank_node(datastore, dep) {
-                vec![dep]
-            } else {
-                vec![]
-            };
-            (
-                preds,
-                Box::new(move |decls: &OntologyDeclarations, res| {
-                    ClassExpression::ObjectComplementOf(Box::new(decls.class_expression(dep, res)))
-                }),
-            )
-        } else if pred_id == ids.owl_one_of_id {
-            let list_items = get_rdf_list_elements(
-                &|s, p| datastore.get_triples_with_subject_predicate(s, p).collect(),
-                ids,
-                obj_id,
-            )?;
-            (
-                vec![],
-                Box::new(move |_decls: &OntologyDeclarations, res| {
-                    // Skip malformed members (e.g. a literal used where an
-                    // individual is expected) rather than aborting the whole
-                    // owl:oneOf — an ObjectOneOf missing one bad member is
-                    // more useful than none at all. See
-                    // <https://github.com/daghovland/rdf-datalog/issues/363>.
-                    let individuals: Vec<Individual> = list_items
+        let (predecessors, builder): (Vec<GraphElementId>, ClassExprBuilder) =
+            if pred_id == ids.owl_complement_of_id {
+                let dep = obj_id;
+                let preds = if is_anon_blank_node(datastore, dep) {
+                    vec![dep]
+                } else {
+                    vec![]
+                };
+                (
+                    preds,
+                    Box::new(move |decls: &OntologyDeclarations, res| {
+                        Ok(ClassExpression::ObjectComplementOf(Box::new(
+                            decls.class_expression(dep, res),
+                        )))
+                    }),
+                )
+            } else if pred_id == ids.owl_one_of_id {
+                let list_items = get_rdf_list_elements(
+                    &|s, p| datastore.get_triples_with_subject_predicate(s, p).collect(),
+                    ids,
+                    obj_id,
+                )?;
+                (
+                    vec![],
+                    Box::new(move |_decls: &OntologyDeclarations, res| {
+                        // Skip malformed members (e.g. a literal used where an
+                        // individual is expected) rather than aborting the whole
+                        // owl:oneOf — an ObjectOneOf missing one bad member is
+                        // more useful than none at all. See
+                        // <https://github.com/daghovland/rdf-datalog/issues/363>.
+                        let individuals: Vec<Individual> = list_items
                         .iter()
                         .filter_map(|&id| {
                             let gel = res.get_graph_element(id);
@@ -655,65 +670,68 @@ fn collect_anon_class_exprs(
                             }
                         })
                         .collect();
-                    if individuals.is_empty() && !list_items.is_empty() {
-                        // Every member was malformed: an empty ObjectOneOf
-                        // denotes the empty class, which is a silent
-                        // behaviour change from "some members" — fall back
-                        // to owl:Thing instead, same convention as
-                        // owl:hasValue below.
-                        log::warn!(
-                            "owl:oneOf has no valid individual members left after skipping malformed ones — using owl:Thing"
-                        );
-                        return ClassExpression::ClassName(FullIri(IriReference(
-                            OWL_THING_IRI.to_string(),
-                        )));
-                    }
-                    ClassExpression::ObjectOneOf(individuals)
-                }),
-            )
-        } else {
-            // intersectionOf or unionOf: list of class expressions
-            let list_items = get_rdf_list_elements(
-                &|s, p| datastore.get_triples_with_subject_predicate(s, p).collect(),
-                ids,
-                obj_id,
-            )?;
-            // Include ALL anonymous blank-node list members as predecessors.
-            // Named resources and already-declared class expressions are not
-            // in the node set so topological_sort will ignore them safely.
-            let deps: Vec<GraphElementId> = list_items
-                .iter()
-                .filter(|&&dep| is_anon_blank_node(datastore, dep))
-                .copied()
-                .collect();
-
-            if pred_id == ids.owl_intersection_of_id {
-                (
-                    deps,
-                    Box::new(move |decls: &OntologyDeclarations, res| {
-                        ClassExpression::ObjectIntersectionOf(
-                            list_items
-                                .iter()
-                                .map(|&id| decls.class_expression(id, res))
-                                .collect(),
-                        )
+                        if individuals.is_empty() && !list_items.is_empty() {
+                            // Every member was malformed. Previously this fell
+                            // back to owl:Thing (same convention as owl:hasValue
+                            // below) — but that's unsound whenever this class
+                            // expression ends up referenced from subclass
+                            // position (see
+                            // <https://github.com/daghovland/rdf-datalog/issues/426>),
+                            // so per Dag's revised scope on #426 this now
+                            // rejects the whole translation instead of silently
+                            // approximating.
+                            return Err(TranslatorError::MalformedClassExpression(
+                                "owl:oneOf has no valid individual members left after \
+                             skipping malformed ones"
+                                    .to_string(),
+                            ));
+                        }
+                        Ok(ClassExpression::ObjectOneOf(individuals))
                     }),
                 )
             } else {
-                // unionOf
-                (
-                    deps,
-                    Box::new(move |decls: &OntologyDeclarations, res| {
-                        ClassExpression::ObjectUnionOf(
-                            list_items
-                                .iter()
-                                .map(|&id| decls.class_expression(id, res))
-                                .collect(),
-                        )
-                    }),
-                )
-            }
-        };
+                // intersectionOf or unionOf: list of class expressions
+                let list_items = get_rdf_list_elements(
+                    &|s, p| datastore.get_triples_with_subject_predicate(s, p).collect(),
+                    ids,
+                    obj_id,
+                )?;
+                // Include ALL anonymous blank-node list members as predecessors.
+                // Named resources and already-declared class expressions are not
+                // in the node set so topological_sort will ignore them safely.
+                let deps: Vec<GraphElementId> = list_items
+                    .iter()
+                    .filter(|&&dep| is_anon_blank_node(datastore, dep))
+                    .copied()
+                    .collect();
+
+                if pred_id == ids.owl_intersection_of_id {
+                    (
+                        deps,
+                        Box::new(move |decls: &OntologyDeclarations, res| {
+                            Ok(ClassExpression::ObjectIntersectionOf(
+                                list_items
+                                    .iter()
+                                    .map(|&id| decls.class_expression(id, res))
+                                    .collect(),
+                            ))
+                        }),
+                    )
+                } else {
+                    // unionOf
+                    (
+                        deps,
+                        Box::new(move |decls: &OntologyDeclarations, res| {
+                            Ok(ClassExpression::ObjectUnionOf(
+                                list_items
+                                    .iter()
+                                    .map(|&id| decls.class_expression(id, res))
+                                    .collect(),
+                            ))
+                        }),
+                    )
+                }
+            };
 
         exprs.push(AnonExpr {
             id: subj,
@@ -797,7 +815,7 @@ fn parse_anonymous_exprs(
 
     for id in sorted {
         if let Some(&idx) = builder_map.get(&id) {
-            let expr = (all[idx].builder)(decls, &datastore.resources);
+            let expr = (all[idx].builder)(decls, &datastore.resources)?;
             decls.class_expressions.insert(id, expr);
         }
     }
@@ -898,11 +916,11 @@ fn build_restriction(
                     .map(|&id| decls.data_property_expression(id, res))
                     .collect();
                 let dr = decls.data_range(values_from_id, res);
-                if use_all {
+                Ok(if use_all {
                     ClassExpression::DataAllValuesFrom(props, dr)
                 } else {
                     ClassExpression::DataSomeValuesFrom(props, dr)
-                }
+                })
             }),
         }));
     }
@@ -937,7 +955,7 @@ fn build_restriction_rest(
             id: subj,
             predecessors: deps,
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
-                decls.object_or_data_property(
+                Ok(decls.object_or_data_property(
                     y,
                     res,
                     |ope| {
@@ -947,7 +965,7 @@ fn build_restriction_rest(
                         )
                     },
                     |dp| ClassExpression::DataSomeValuesFrom(vec![dp], decls.data_range(z, res)),
-                )
+                ))
             }),
         })
     } else if has(OWL_ALL_VALUES_FROM) {
@@ -962,7 +980,7 @@ fn build_restriction_rest(
             id: subj,
             predecessors: deps,
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
-                decls.object_or_data_property(
+                Ok(decls.object_or_data_property(
                     y,
                     res,
                     |ope| {
@@ -972,7 +990,7 @@ fn build_restriction_rest(
                         )
                     },
                     |dp| ClassExpression::DataAllValuesFrom(vec![dp], decls.data_range(z, res)),
-                )
+                ))
             }),
         })
     } else if has(OWL_HAS_VALUE) {
@@ -983,22 +1001,41 @@ fn build_restriction_rest(
             id: subj,
             predecessors: vec![],
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
-                decls.object_or_data_property(
+                // `object_or_data_property`'s callbacks must be `Fn`, not
+                // `FnMut`, so a `RefCell` carries the malformed-input
+                // signal out of the object-property arm instead of a
+                // captured `mut` local.
+                let malformed: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+                let result = decls.object_or_data_property(
                     y,
                     res,
                     |ope| match try_get_individual(&z_gel) {
                         Ok(ind) => ClassExpression::ObjectHasValue(ope, ind),
                         Err(e) => {
-                            log::warn!(
-                                "owl:hasValue object is not a valid individual: {e} — using owl:Thing"
-                            );
+                            // Previously this fell back to owl:Thing — but
+                            // that's unsound whenever this class expression
+                            // ends up referenced from subclass position
+                            // (see
+                            // <https://github.com/daghovland/rdf-datalog/issues/426>),
+                            // so per Dag's revised scope on #426 this now
+                            // rejects the whole translation instead of
+                            // silently approximating. The placeholder value
+                            // returned here is discarded below once
+                            // `malformed` is checked.
+                            *malformed.borrow_mut() = Some(format!(
+                                "owl:hasValue object is not a valid individual: {e}"
+                            ));
                             ClassExpression::ClassName(FullIri(IriReference(
                                 OWL_THING_IRI.to_string(),
                             )))
                         }
                     },
                     |dp| ClassExpression::DataHasValue(dp, z_gel.clone()),
-                )
+                );
+                match malformed.into_inner() {
+                    Some(msg) => Err(TranslatorError::MalformedClassExpression(msg)),
+                    None => Ok(result),
+                }
             }),
         })
     } else if has(OWL_HAS_SELF) {
@@ -1008,25 +1045,31 @@ fn build_restriction_rest(
             id: subj,
             predecessors: vec![],
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
+                // Both branches below previously fell back to owl:Thing —
+                // unsound whenever this class expression ends up referenced
+                // from subclass position (see
+                // <https://github.com/daghovland/rdf-datalog/issues/426>),
+                // so per Dag's revised scope on #426 both now reject the
+                // whole translation instead of silently approximating.
                 let gel = res.get_graph_element(self_id);
                 let has_self = match try_get_bool_literal(gel) {
                     Some(v) => v,
                     None => {
-                        log::warn!(
-                            "owl:hasSelf value is not boolean: {:?} — using owl:Thing",
+                        return Err(TranslatorError::MalformedClassExpression(format!(
+                            "owl:hasSelf value is not boolean: {:?}",
                             gel
-                        );
-                        return ClassExpression::ClassName(FullIri(IriReference(
-                            OWL_THING_IRI.to_string(),
                         )));
                     }
                 };
                 if has_self {
                     let ope = decls.object_property_expression(y, res);
-                    ClassExpression::ObjectHasSelf(ope)
+                    Ok(ClassExpression::ObjectHasSelf(ope))
                 } else {
-                    log::warn!("owl:hasSelf with false value — using owl:Thing");
-                    ClassExpression::ClassName(FullIri(IriReference(OWL_THING_IRI.to_string())))
+                    Err(TranslatorError::MalformedClassExpression(
+                        "owl:hasSelf with false value is not expressible as an OWL 2 \
+                         class expression"
+                            .to_string(),
+                    ))
                 }
             }),
         })
@@ -1056,11 +1099,11 @@ fn build_restriction_rest(
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
                 let ope = decls.object_property_expression(y, res);
                 let ce = Box::new(decls.class_expression(z, res));
-                match card_type {
+                Ok(match card_type {
                     0 => ClassExpression::ObjectMaxQualifiedCardinality(n.clone(), ope, ce),
                     1 => ClassExpression::ObjectMinQualifiedCardinality(n.clone(), ope, ce),
                     _ => ClassExpression::ObjectExactQualifiedCardinality(n.clone(), ope, ce),
-                }
+                })
             }),
         })
     } else if has(OWL_ON_DATA_RANGE) {
@@ -1084,11 +1127,11 @@ fn build_restriction_rest(
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
                 let dp = decls.data_property_expression(y, res);
                 let dr = decls.data_range(z, res);
-                match card_type {
+                Ok(match card_type {
                     0 => ClassExpression::DataMaxQualifiedCardinality(n.clone(), dp, dr),
                     1 => ClassExpression::DataMinQualifiedCardinality(n.clone(), dp, dr),
                     _ => ClassExpression::DataExactQualifiedCardinality(n.clone(), dp, dr),
-                }
+                })
             }),
         })
     } else if has(OWL_MIN_CARDINALITY) {
@@ -1099,7 +1142,7 @@ fn build_restriction_rest(
             predecessors: vec![],
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
                 let ope = decls.object_property_expression(y, res);
-                ClassExpression::ObjectMinCardinality(n.clone(), ope)
+                Ok(ClassExpression::ObjectMinCardinality(n.clone(), ope))
             }),
         })
     } else if has(OWL_MAX_CARDINALITY) {
@@ -1110,7 +1153,7 @@ fn build_restriction_rest(
             predecessors: vec![],
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
                 let ope = decls.object_property_expression(y, res);
-                ClassExpression::ObjectMaxCardinality(n.clone(), ope)
+                Ok(ClassExpression::ObjectMaxCardinality(n.clone(), ope))
             }),
         })
     } else if has(OWL_CARDINALITY) {
@@ -1121,13 +1164,13 @@ fn build_restriction_rest(
             predecessors: vec![],
             builder: Box::new(move |decls: &OntologyDeclarations, res| {
                 let ope = decls.object_property_expression(y, res);
-                ClassExpression::ObjectExactQualifiedCardinality(
+                Ok(ClassExpression::ObjectExactQualifiedCardinality(
                     n.clone(),
                     ope,
                     Box::new(ClassExpression::ClassName(FullIri(IriReference(
                         OWL_THING.to_string(),
                     )))),
-                )
+                ))
             }),
         })
     } else {

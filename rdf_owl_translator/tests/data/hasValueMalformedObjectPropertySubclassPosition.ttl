@@ -1,0 +1,19 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://example.org/> .
+
+# Regression/fix coverage for #426: an owl:hasValue restriction on an
+# object property whose value is (malformed) a literal instead of an
+# individual, used in SUBCLASS position (the restriction is the subject of
+# rdfs:subClassOf). Under the old warn-and-approximate behaviour this
+# resolved to owl:Thing, producing `owl:Thing rdfs:subClassOf :Fan` —
+# unsound, since under OWL-RL materialisation that asserts :Fan holds for
+# every individual in the store. Per the revised scope of #426, this must
+# now make translation fail (Err), not silently approximate.
+:likes a owl:ObjectProperty .
+
+:Fan a owl:Class .
+
+[ a owl:Restriction ; owl:onProperty :likes ; owl:hasValue "not an individual" ] rdfs:subClassOf :Fan .
+
+:i a :C .

@@ -1,0 +1,17 @@
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix : <http://example.org/> .
+
+# Regression/fix coverage for #426: an owl:hasSelf restriction whose value
+# is not a recognised xsd:boolean lexical form at all. Previously this
+# warned and fell back to owl:Thing; per the revised scope of #426 this
+# is a structurally invalid class expression and must make translation
+# fail (Err), not silently approximate.
+:likes a owl:ObjectProperty .
+
+:Fan rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty :likes ;
+    owl:hasSelf "not a boolean"
+] .
