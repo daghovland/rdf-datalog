@@ -562,7 +562,16 @@ pub fn graph_element_display(el: &GraphElement) -> String {
 fn rdf_literal_display(lit: &RdfLiteral) -> String {
     match lit {
         RdfLiteral::LiteralString(s) => format!("\"{}\"", s),
-        RdfLiteral::LangLiteral { literal, lang } => format!("\"{}\"@{}", literal, lang),
+        RdfLiteral::LangLiteral {
+            literal,
+            lang,
+            direction: None,
+        } => format!("\"{}\"@{}", literal, lang),
+        RdfLiteral::LangLiteral {
+            literal,
+            lang,
+            direction: Some(dir),
+        } => format!("\"{}\"@{}--{}", literal, lang, dir),
         RdfLiteral::TypedLiteral { literal, type_iri } => {
             format!("\"{}\"^^<{}>", literal, type_iri.0)
         }
@@ -742,7 +751,9 @@ fn literal_to_json(lit: &RdfLiteral) -> String {
         RdfLiteral::LiteralString(s) => {
             format!("{{\"type\":\"literal\",\"value\":\"{}\"}}", json_escape(s))
         }
-        RdfLiteral::LangLiteral { literal, lang } => format!(
+        // No standard JSON field for RDF 1.2 base direction here; dropped.
+        // Follow-up to #806.
+        RdfLiteral::LangLiteral { literal, lang, .. } => format!(
             "{{\"type\":\"literal\",\"xml:lang\":\"{}\",\"value\":\"{}\"}}",
             json_escape(lang),
             json_escape(literal)

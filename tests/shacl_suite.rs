@@ -3565,7 +3565,7 @@ fn issue_337_report_to_datastore_preserves_lang_literal_value() {
         &format!("{SPARQL_PREFIX}SELECT ?value WHERE {{ ?r sh:result [ sh:value ?value ] }}"),
     );
     match &row["value"] {
-        GraphElement::GraphLiteral(dag_rdf::RdfLiteral::LangLiteral { lang, literal }) => {
+        GraphElement::GraphLiteral(dag_rdf::RdfLiteral::LangLiteral { lang, literal, .. }) => {
             assert_eq!(lang, "en");
             assert_eq!(literal, "hello");
         }

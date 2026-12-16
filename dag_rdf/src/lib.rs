@@ -21,7 +21,9 @@ pub use crate::datastore::Datastore;
 pub use crate::ingress::*;
 pub use crate::quadtable::QuadTable;
 pub use crate::query::{QuadPattern, Term};
-pub use ::ingress::{GraphElement, IriReference, RdfLiteral, RdfResource, TripleTermKey};
+pub use ::ingress::{
+    BaseDirection, GraphElement, IriReference, RdfLiteral, RdfResource, TripleTermKey,
+};
 
 use std::collections::HashMap;
 

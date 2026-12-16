@@ -125,7 +125,9 @@ fn literal_to_json(lit: &RdfLiteral) -> Value {
             json!({ "type": "literal", "value": format!("{}", dur),
                     "datatype": "http://www.w3.org/2001/XMLSchema#duration" })
         }
-        RdfLiteral::LangLiteral { lang, literal } => {
+        // SPARQL 1.1 Query Results JSON has no standard field for RDF 1.2
+        // base direction yet; dropped here. Follow-up to #806.
+        RdfLiteral::LangLiteral { lang, literal, .. } => {
             json!({ "type": "literal", "value": literal, "xml:lang": lang })
         }
         RdfLiteral::TypedLiteral { type_iri, literal } => {
@@ -319,6 +321,7 @@ fn json_to_graph_element(
                 return Ok(GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
                     lang: lang.to_string(),
                     literal: value.to_string(),
+                    direction: None,
                 }));
             }
             if let Some(datatype) = obj.get("datatype").and_then(Value::as_str) {
@@ -525,6 +528,7 @@ mod tests {
                 GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
                     lang: "en".to_string(),
                     literal: "hello".to_string(),
+                    direction: None,
                 }),
             )])],
         };

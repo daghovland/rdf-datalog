@@ -2569,6 +2569,7 @@ mod tests {
                 ingress::RdfLiteral::LangLiteral {
                     lang: "en".to_owned(),
                     literal: value.to_owned(),
+                    direction: None,
                 },
             )),
         )
@@ -2584,6 +2585,7 @@ mod tests {
                 GraphElement::GraphLiteral(ingress::RdfLiteral::LangLiteral {
                     lang: "en".to_owned(),
                     literal: "A good dog".to_owned(),
+                    direction: None,
                 }),
             ),
         )]);

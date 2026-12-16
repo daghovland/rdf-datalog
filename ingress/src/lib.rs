@@ -56,6 +56,33 @@ impl fmt::Display for RdfResource {
     }
 }
 
+/// The [base direction](https://www.w3.org/TR/rdf12-concepts/#dfn-base-direction)
+/// of an RDF 1.2 [directional language-tagged
+/// string](https://www.w3.org/TR/rdf12-concepts/#dfn-dir-lang-string) —
+/// `"text"@lang--ltr` / `"text"@lang--rtl` in Turtle-family syntaxes, or an
+/// `its:dir="ltr"`/`"rtl"` attribute in RDF/XML. See
+/// [#806](https://github.com/daghovland/rdf-datalog/issues/806).
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq, Ord, Hash)]
+pub enum BaseDirection {
+    /// Left-to-right.
+    Ltr,
+    /// Right-to-left.
+    Rtl,
+}
+
+impl fmt::Display for BaseDirection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                BaseDirection::Ltr => "ltr",
+                BaseDirection::Rtl => "rtl",
+            }
+        )
+    }
+}
+
 /// An RDF literal value, one variant per supported datatype.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Eq, Ord, Hash)]
 pub enum RdfLiteral {
@@ -79,12 +106,17 @@ pub enum RdfLiteral {
     TimeLiteral(NaiveTime),
     /// An `xsd:date` value.
     DateLiteral(NaiveDate),
-    /// A language-tagged string (`rdf:langString`).
+    /// A language-tagged string (`rdf:langString`), optionally carrying an
+    /// RDF 1.2 base direction (`rdf:dirLangString`) — see
+    /// [`BaseDirection`] and [#806](https://github.com/daghovland/rdf-datalog/issues/806).
     LangLiteral {
         /// The BCP 47 language tag.
         lang: String,
         /// The literal's lexical value.
         literal: String,
+        /// The RDF 1.2 base direction, if any (`None` for a plain
+        /// `rdf:langString`, `Some(_)` for an `rdf:dirLangString`).
+        direction: Option<BaseDirection>,
     },
     /// A literal with an explicit, non-built-in datatype IRI.
     TypedLiteral {
@@ -108,7 +140,14 @@ impl fmt::Display for RdfLiteral {
             RdfLiteral::DateTimeLiteral(dt) => write!(f, "DateTimeLiteral({:?})", dt),
             RdfLiteral::TimeLiteral(t) => write!(f, "TimeLiteral({:?})", t),
             RdfLiteral::DateLiteral(d) => write!(f, "DateLiteral({:?})", d),
-            RdfLiteral::LangLiteral { lang, literal } => write!(f, "{}@{}", lang, literal),
+            RdfLiteral::LangLiteral {
+                lang,
+                literal,
+                direction,
+            } => match direction {
+                Some(dir) => write!(f, "{}@{}--{}", lang, literal, dir),
+                None => write!(f, "{}@{}", lang, literal),
+            },
             RdfLiteral::TypedLiteral { type_iri, literal } => {
                 write!(f, "{}^^{}", literal, type_iri)
             }

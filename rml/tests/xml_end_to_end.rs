@@ -104,6 +104,7 @@ fn rmltc0007e_language_tagged_literal() {
     let o = ds.add_literal_resource(RdfLiteral::LangLiteral {
         lang: "en".to_string(),
         literal: "Tennis".to_string(),
+        direction: None,
     });
     assert!(ds.contains_triple(&Triple {
         subject: s,

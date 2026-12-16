@@ -157,6 +157,7 @@ fn rmltc0007a_language_tagged_literal() {
     let o = ds.add_literal_resource(RdfLiteral::LangLiteral {
         lang: "en".to_string(),
         literal: "Alice".to_string(),
+        direction: None,
     });
 
     assert!(ds.contains_triple(&Triple {

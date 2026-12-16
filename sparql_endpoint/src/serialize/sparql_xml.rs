@@ -97,7 +97,9 @@ fn literal_to_xml(lit: &RdfLiteral) -> String {
         RdfLiteral::LiteralString(s) => {
             format!("<literal>{}</literal>", xml_escape(s))
         }
-        RdfLiteral::LangLiteral { lang, literal } => {
+        // SPARQL Query Results XML Format has no standard attribute for RDF
+        // 1.2 base direction yet; dropped here. Follow-up to #806.
+        RdfLiteral::LangLiteral { lang, literal, .. } => {
             format!(
                 "<literal xml:lang=\"{}\">{}</literal>",
                 xml_escape(lang),

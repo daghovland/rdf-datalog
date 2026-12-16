@@ -59,6 +59,7 @@ fn parses_literal_arguments_plain_typed_and_lang_tagged() {
         Argument::Term(Term::Literal(RdfLiteral::LangLiteral {
             lang: "en".to_string(),
             literal: "hello".to_string(),
+            direction: None,
         }))
     );
 }

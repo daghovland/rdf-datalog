@@ -1809,6 +1809,7 @@ fn parse_string_literal<'a>(
                 RdfLiteral::LangLiteral {
                     literal: value,
                     lang: lang.to_string(),
+                    direction: None,
                 },
             ));
         }

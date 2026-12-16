@@ -392,6 +392,7 @@ fn eval_function_call(
                 (Some(lang), _) => RdfLiteral::LangLiteral {
                     lang: lang.clone(),
                     literal: lexical,
+                    direction: None,
                 },
                 (_, Some(dt)) => RdfLiteral::TypedLiteral {
                     type_iri: dt.clone(),
@@ -437,6 +438,7 @@ fn eval_format_function(
                 (Some(lang), _) => RdfLiteral::LangLiteral {
                     lang: lang.clone(),
                     literal: lexical,
+                    direction: None,
                 },
                 (_, Some(dt)) => RdfLiteral::TypedLiteral {
                     type_iri: dt.clone(),

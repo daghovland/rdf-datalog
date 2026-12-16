@@ -1047,6 +1047,7 @@ fn elem_value_to_constant(elem: &ElemValue) -> Option<Expression> {
                 RdfLiteral::LangLiteral {
                     lang: lang.clone(),
                     literal: value.clone(),
+                    direction: None,
                 }
             } else if let Some(dt) = datatype {
                 RdfLiteral::TypedLiteral {
@@ -1220,6 +1221,7 @@ pub fn intern_elem(elem: &ElemValue, work: &mut Datastore) -> GraphElementId {
                 RdfLiteral::LangLiteral {
                     lang: lang.clone(),
                     literal: value.clone(),
+                    direction: None,
                 }
             } else if let Some(dt) = datatype {
                 RdfLiteral::TypedLiteral {

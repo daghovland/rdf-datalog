@@ -149,7 +149,11 @@ pub(crate) fn literal<'a>(
             if let Ok((rest2, lang)) = language_tag(rest) {
                 return Ok((
                     rest2,
-                    GraphElement::GraphLiteral(RdfLiteral::LangLiteral { lang, literal: s }),
+                    GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
+                        lang,
+                        literal: s,
+                        direction: None,
+                    }),
                 ));
             }
             return Ok((
