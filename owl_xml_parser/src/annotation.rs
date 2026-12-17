@@ -38,6 +38,7 @@ pub(crate) fn parse_literal(node: roxmltree::Node) -> GraphElement {
         return GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
             lang: lang.to_string(),
             literal: text,
+            direction: None,
         });
     }
     if let Some(datatype) = node.attribute("datatypeIRI") {

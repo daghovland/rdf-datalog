@@ -1078,7 +1078,9 @@ fn literal_string(shapes: &Datastore, id: GraphElementId) -> Option<String> {
 fn literal_parts(lit: &RdfLiteral) -> (String, Option<String>, Option<String>) {
     match lit {
         RdfLiteral::LiteralString(s) => (s.clone(), None, None),
-        RdfLiteral::LangLiteral { lang, literal } => (literal.clone(), None, Some(lang.clone())),
+        RdfLiteral::LangLiteral { lang, literal, .. } => {
+            (literal.clone(), None, Some(lang.clone()))
+        }
         RdfLiteral::TypedLiteral { type_iri, literal } => {
             (literal.clone(), Some(type_iri.0.clone()), None)
         }

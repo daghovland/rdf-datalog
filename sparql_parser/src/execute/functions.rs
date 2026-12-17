@@ -431,6 +431,7 @@ pub(crate) fn eval_fn_strlang(
     Some(GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
         lang,
         literal,
+        direction: None,
     }))
 }
 
@@ -1291,7 +1292,11 @@ pub(crate) fn literal_str_tag(el: &GraphElement) -> Option<(String, StrLitTag)> 
         GraphElement::GraphLiteral(RdfLiteral::LiteralString(s)) => {
             Some((s.clone(), StrLitTag::Plain))
         }
-        GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang }) => {
+        // Direction is dropped here (`StrLitTag::Lang` carries no direction
+        // slot yet); a directional literal passed through a string function
+        // comes back as a plain `rdf:langString`, not an `rdf:dirLangString`.
+        // Tracked as a follow-up to #806.
+        GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang, .. }) => {
             Some((literal.clone(), StrLitTag::Lang(lang.clone())))
         }
         GraphElement::GraphLiteral(RdfLiteral::TypedLiteral { literal, type_iri })
@@ -1308,9 +1313,11 @@ pub(crate) fn literal_str_tag(el: &GraphElement) -> Option<(String, StrLitTag)> 
 pub(crate) fn str_tag_to_element(s: String, tag: StrLitTag) -> GraphElement {
     match tag {
         StrLitTag::Plain => GraphElement::GraphLiteral(RdfLiteral::LiteralString(s)),
-        StrLitTag::Lang(lang) => {
-            GraphElement::GraphLiteral(RdfLiteral::LangLiteral { lang, literal: s })
-        }
+        StrLitTag::Lang(lang) => GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
+            lang,
+            literal: s,
+            direction: None,
+        }),
         StrLitTag::XsdString => GraphElement::GraphLiteral(RdfLiteral::TypedLiteral {
             type_iri: IriReference(XSD_STRING.to_string()),
             literal: s,

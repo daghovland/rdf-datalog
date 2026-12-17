@@ -210,7 +210,9 @@ fn literal_to_value(lit: &RdfLiteral) -> Value {
         RdfLiteral::LiteralString(s) => {
             m.insert("@value".to_owned(), Value::String(s.clone()));
         }
-        RdfLiteral::LangLiteral { literal, lang } => {
+        // JSON-LD 1.1's `@direction` keyword is a separate follow-up (not
+        // yet emitted here) — see #806's PR discussion.
+        RdfLiteral::LangLiteral { literal, lang, .. } => {
             m.insert("@value".to_owned(), Value::String(literal.clone()));
             m.insert("@language".to_owned(), Value::String(lang.clone()));
         }

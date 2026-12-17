@@ -756,6 +756,7 @@ fn process_property(
                         let obj = ds.add_literal_resource(RdfLiteral::LangLiteral {
                             literal: s,
                             lang: lang.clone(),
+                            direction: None,
                         });
                         add_to_graph(ds, graph, subject, pred, obj);
                     }
@@ -946,6 +947,7 @@ fn add_value_to_graph(
                         ds.add_literal_resource(RdfLiteral::LangLiteral {
                             literal: s.clone(),
                             lang: lang.clone(),
+                            direction: None,
                         })
                     } else {
                         ds.add_literal_resource(RdfLiteral::LiteralString(s.clone()))
@@ -1024,6 +1026,7 @@ fn add_value_to_graph(
                     ds.add_literal_resource(RdfLiteral::LangLiteral {
                         literal: json_str(inner_val),
                         lang: lang.clone(),
+                        direction: None,
                     })
                 } else if let Some(Value::String(type_iri)) = type_val {
                     let expanded_type = ctx.expand_term(type_iri).unwrap_or(type_iri.clone());

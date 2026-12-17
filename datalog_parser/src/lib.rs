@@ -766,7 +766,7 @@ mod tests {
         let ctx = ParserContext::default();
         let (_, t) = parse_term(r#""hello"@en"#, &ctx).unwrap();
         assert!(
-            matches!(&t, ParsedTerm::Literal(lit) if matches!(lit.as_ref(), RdfLiteral::LangLiteral { lang, literal }
+            matches!(&t, ParsedTerm::Literal(lit) if matches!(lit.as_ref(), RdfLiteral::LangLiteral { lang, literal, .. }
                 if lang == "en" && literal == "hello")),
             "expected LangLiteral(hello@en), got {:?}",
             t

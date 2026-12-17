@@ -129,7 +129,11 @@ fn resource_to_predicate(resource: &RdfResource) -> Option<NamedNode> {
 fn literal_to_oxrdf(literal: &RdfLiteral) -> Literal {
     match literal {
         RdfLiteral::LiteralString(s) => Literal::new_simple_literal(s),
-        RdfLiteral::LangLiteral { lang, literal } => {
+        // RDF 1.2 base direction is dropped here: the vendored RDFC-1.0
+        // canonicalization algorithm (`rdf-canon-upstream`, pinned to oxrdf
+        // 0.2.4, predating `BaseDirection`) has no notion of
+        // `rdf:dirLangString` to canonicalize against. Follow-up to #806.
+        RdfLiteral::LangLiteral { lang, literal, .. } => {
             Literal::new_language_tagged_literal(literal, lang)
                 .unwrap_or_else(|_| Literal::new_simple_literal(literal))
         }

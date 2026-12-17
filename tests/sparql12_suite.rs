@@ -4048,7 +4048,7 @@ SELECT ({func}({args}) AS ?r) WHERE {{ :s1 <http://example.org/p> ?o }}"#
         let result = run_sparql_query(&ds, &sparql).expect("query should parse and execute");
         let el = result.rows[0].get("r").expect("?r must be bound");
         match el {
-            GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang }) => {
+            GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang, .. }) => {
                 assert_eq!(literal, expected, "{func} value mismatch");
                 assert_eq!(lang, "en", "{func} must preserve the input's language tag");
             }
@@ -4078,7 +4078,7 @@ SELECT (STRBEFORE(?o,"b") AS ?r) WHERE { :s1 <http://example.org/p> ?o }
 "#;
     let result = run_sparql_query(&ds, sparql).expect("query should parse and execute");
     match result.rows[0].get("r").expect("?r must be bound") {
-        GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang }) => {
+        GraphElement::GraphLiteral(RdfLiteral::LangLiteral { literal, lang, .. }) => {
             assert_eq!(literal, "a");
             assert_eq!(lang, "en");
         }

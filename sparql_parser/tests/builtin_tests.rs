@@ -45,6 +45,7 @@ fn lang_literal(s: &str, lang: &str) -> GraphElement {
     GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
         lang: lang.to_string(),
         literal: s.to_string(),
+        direction: None,
     })
 }
 

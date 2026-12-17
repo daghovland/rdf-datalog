@@ -860,7 +860,9 @@ fn fmt_rdf_literal(lit: &ingress::RdfLiteral) -> String {
     use ingress::RdfLiteral::*;
     match lit {
         LiteralString(s) => format!("\"{}\"", escape_str(s)),
-        LangLiteral { lang, literal } => format!("\"{}\"@{lang}", escape_str(literal)),
+        // Manchester Syntax has no directional-literal syntax of its own;
+        // direction is dropped on serialize. Follow-up to #806.
+        LangLiteral { lang, literal, .. } => format!("\"{}\"@{lang}", escape_str(literal)),
         TypedLiteral { type_iri, literal } => {
             format!("\"{}\"^^<{}>", escape_str(literal), type_iri.0)
         }

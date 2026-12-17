@@ -491,7 +491,7 @@ fn gel_lit_to_srx(lit: &RdfLiteral) -> SrxValue {
     use ingress::{XSD_BOOLEAN, XSD_DECIMAL, XSD_DOUBLE, XSD_FLOAT, XSD_INTEGER};
     match lit {
         RdfLiteral::LiteralString(s) => SrxValue::PlainLiteral(s.clone()),
-        RdfLiteral::LangLiteral { literal, lang } => SrxValue::LangLiteral {
+        RdfLiteral::LangLiteral { literal, lang, .. } => SrxValue::LangLiteral {
             value: literal.clone(),
             lang: lang.to_lowercase(),
         },

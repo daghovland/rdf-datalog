@@ -404,8 +404,19 @@ pub(crate) fn render_graph_element(gel: &GraphElement) -> String {
 fn render_literal(lit: &RdfLiteral) -> String {
     match lit {
         RdfLiteral::LiteralString(s) => format!("\"{}\"", escape_literal_str(s)),
-        RdfLiteral::LangLiteral { lang, literal } => {
+        RdfLiteral::LangLiteral {
+            lang,
+            literal,
+            direction: None,
+        } => {
             format!("\"{}\"@{}", escape_literal_str(literal), lang)
+        }
+        RdfLiteral::LangLiteral {
+            lang,
+            literal,
+            direction: Some(dir),
+        } => {
+            format!("\"{}\"@{}--{}", escape_literal_str(literal), lang, dir)
         }
         RdfLiteral::TypedLiteral { type_iri, literal } => {
             format!("\"{}\"^^<{}>", escape_literal_str(literal), type_iri)

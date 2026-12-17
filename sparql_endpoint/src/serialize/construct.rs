@@ -85,8 +85,19 @@ fn triple_term_term(store: &Datastore, key: &TripleTermKey) -> Option<String> {
 fn format_literal(lit: &RdfLiteral) -> String {
     match lit {
         RdfLiteral::LiteralString(s) => format!("\"{}\"", escape_str(s)),
-        RdfLiteral::LangLiteral { lang, literal } => {
+        RdfLiteral::LangLiteral {
+            lang,
+            literal,
+            direction: None,
+        } => {
             format!("\"{}\"@{}", escape_str(literal), lang)
+        }
+        RdfLiteral::LangLiteral {
+            lang,
+            literal,
+            direction: Some(dir),
+        } => {
+            format!("\"{}\"@{}--{}", escape_str(literal), lang, dir)
         }
         RdfLiteral::TypedLiteral { type_iri, literal } => {
             format!("\"{}\"^^<{}>", escape_str(literal), escape_iri(&type_iri.0))

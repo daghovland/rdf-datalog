@@ -1191,6 +1191,7 @@ pub(crate) fn lookup_elem_value(
                 RdfLiteral::LangLiteral {
                     lang: lang.clone(),
                     literal: value.clone(),
+                    direction: None,
                 }
             } else if let Some(dt) = datatype {
                 RdfLiteral::TypedLiteral {

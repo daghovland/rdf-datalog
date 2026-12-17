@@ -77,10 +77,16 @@ pub enum ElementRepr {
     Blank(u32),
     /// Plain string literal (`xsd:string`).
     LiteralPlain(String),
-    /// Language-tagged literal (`rdf:langString`).
+    /// Language-tagged literal (`rdf:langString`), optionally carrying an
+    /// RDF 1.2 base direction (`rdf:dirLangString`) as `"ltr"`/`"rtl"`.
+    /// `#[serde(default)]` so changelog/snapshot entries written before
+    /// [#806](https://github.com/daghovland/rdf-datalog/issues/806) still
+    /// deserialize (as a plain, non-directional lang literal).
     LiteralLang {
         lexical: String,
         lang: String,
+        #[serde(default)]
+        direction: Option<String>,
     },
     /// Any other typed literal — the datatype IRI is stored alongside the lexical form.
     LiteralTyped {
@@ -690,9 +696,14 @@ pub fn to_repr(el: &GraphElement) -> ElementRepr {
 fn lit_to_repr(lit: &RdfLiteral) -> ElementRepr {
     match lit {
         RdfLiteral::LiteralString(s) => ElementRepr::LiteralPlain(s.clone()),
-        RdfLiteral::LangLiteral { literal, lang } => ElementRepr::LiteralLang {
+        RdfLiteral::LangLiteral {
+            literal,
+            lang,
+            direction,
+        } => ElementRepr::LiteralLang {
             lexical: literal.clone(),
             lang: lang.clone(),
+            direction: direction.map(|dir| dir.to_string()),
         },
         RdfLiteral::TypedLiteral { literal, type_iri } => ElementRepr::LiteralTyped {
             lexical: literal.clone(),
@@ -746,10 +757,22 @@ fn from_repr(repr: &ElementRepr) -> GraphElement {
         ElementRepr::LiteralPlain(s) => {
             GraphElement::GraphLiteral(RdfLiteral::LiteralString(s.clone()))
         }
-        ElementRepr::LiteralLang { lexical, lang } => {
+        ElementRepr::LiteralLang {
+            lexical,
+            lang,
+            direction,
+        } => {
+            let direction = match direction.as_deref() {
+                Some("ltr") => Some(dag_rdf::BaseDirection::Ltr),
+                Some("rtl") => Some(dag_rdf::BaseDirection::Rtl),
+                // Unknown/corrupt persisted value: fall back to a plain
+                // lang literal rather than erroring the whole load.
+                _ => None,
+            };
             GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
                 literal: lexical.clone(),
                 lang: lang.clone(),
+                direction,
             })
         }
         ElementRepr::LiteralTyped { lexical, datatype } => {
@@ -1103,6 +1126,7 @@ mod tests {
         let lang_lit = GraphElement::GraphLiteral(RdfLiteral::LangLiteral {
             literal: "Bonjour".to_owned(),
             lang: "fr".to_owned(),
+            direction: None,
         });
 
         {
