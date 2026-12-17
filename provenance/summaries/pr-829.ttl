@@ -1,0 +1,30 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+
+ghpull:829 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rdf_owl_translator: meta-annotation lookup cost in rdf2owl (#823)" ;
+    bl:number 829 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:823 .
+
+session:claudeSonnet5 a prov:SoftwareAgent ;
+    rdfs:label "Claude Sonnet 5" .
+
+session:pr829 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeSonnet5 ;
+    prov:used ghissues:823 ;
+    prov:startedAtTime "2026-12-08T21:44:37+01:00"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-13T01:51:26+01:00"^^xsd:dateTime .
+
+session:pr829Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #823 reported RDF-to-OWL translation of the Gene Ontology about 45 percent slower on a54bcf7 than on 4076b2a, with #804 (recursive owl:Annotation reification) as an unverified suspect. The first measurement attempt was invalid: both commits were built from worktrees sharing one CARGO_TARGET_DIR and produced byte-identical binaries, so the comparison was only trusted after rebuilding with a separate target dir per commit and checking md5sum. Seven alternating mains-power rounds then confirmed it: RDF-to-OWL median 722 ms on the parent against 1050 ms on #804, identical axiom counts, non-overlapping ranges. perf was unavailable (perf_event_paranoid 4), so the code path was attributed with a temporary work counter and a short-circuit instead: meta_annotations scanned every owl:annotatedSource reification of a subject for each annotation triple, 3,757,783 candidates for 650,409 annotation triples on GO, all owl:Axiom nodes that can never match, and skipping the lookup recovered about 300 ms. The red phase added that counter as AnnotationBuildStats and two tests, one requiring zero candidates when no owl:Annotation node exists and one requiring a linear count, plus a two-level nested meta-annotation guard so the fix could not silently drop #804 behaviour. After review the green phase indexed owl:Annotation nodes once by (source, property, target). The index and the counter were kept at the owner request, with comments at the code on why they exist and their downsides, and their costs were measured: about 125 bytes per index entry in RSS at one million entries, 733 ms to build one million entries, and a counter cost within noise. The final GO comparison had to run on battery because mains power did not return in 25 minutes, so it is reported as such: RDF-to-OWL median 1374 ms before and 1002 ms after over 14 alternating rounds. Two follow-ups were filed as issues instead of prose: #830 for the separate rule-generation slowdown and #831 for the older owl:Axiom lookups with the same scan shape." ;
+    agp:reasoningFor ghpull:829 ;
+    prov:wasGeneratedBy session:pr829 ;
+    prov:wasAttributedTo session:claudeSonnet5 .

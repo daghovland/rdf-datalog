@@ -1,0 +1,45 @@
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix ex:   <http://example.org/> .
+
+# SubClassOf(Annotation(Annotation(Annotation(rdfs:seeAlso "deep") rdfs:comment "src") rdfs:label "why") ex:Dog ex:Animal)
+# encoded per the W3C mapping spec's recursive TANN rule: owl:Axiom for the
+# axiom-level reification, owl:Annotation for each nested level (#711, #823).
+# The extra rdfs:label/rdfs:comment triples on ex:Dog and the second owl:Axiom
+# node give the meta-annotation lookup reifications that must NOT match.
+
+ex:Dog a owl:Class ;
+    rdfs:label "dog" ;
+    rdfs:comment "a dog" ;
+    rdfs:subClassOf ex:Animal ;
+    rdfs:subClassOf ex:Pet .
+ex:Animal a owl:Class .
+ex:Pet a owl:Class .
+rdfs:label a owl:AnnotationProperty .
+rdfs:comment a owl:AnnotationProperty .
+rdfs:seeAlso a owl:AnnotationProperty .
+
+_:ax a owl:Axiom ;
+    owl:annotatedSource ex:Dog ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedTarget ex:Animal ;
+    rdfs:label "why" .
+
+_:ann1 a owl:Annotation ;
+    owl:annotatedSource _:ax ;
+    owl:annotatedProperty rdfs:label ;
+    owl:annotatedTarget "why" ;
+    rdfs:comment "src" .
+
+_:ann2 a owl:Annotation ;
+    owl:annotatedSource _:ann1 ;
+    owl:annotatedProperty rdfs:comment ;
+    owl:annotatedTarget "src" ;
+    rdfs:seeAlso "deep" .
+
+_:ax2 a owl:Axiom ;
+    owl:annotatedSource ex:Dog ;
+    owl:annotatedProperty rdfs:subClassOf ;
+    owl:annotatedTarget ex:Pet ;
+    rdfs:label "plain" .
