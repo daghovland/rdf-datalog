@@ -190,3 +190,61 @@ async fn test_load_deny_still_rejected() {
     let status = sparql_update(&server, "LOAD <http://example.org/some-data.ttl>").await;
     assert_eq!(status, 500, "LOAD under Deny policy must return 500");
 }
+
+/// Regression coverage for
+/// [#775](https://github.com/daghovland/rdf-datalog/issues/775), a
+/// follow-up to [#774](https://github.com/daghovland/rdf-datalog/issues/774):
+/// `load_fetched` (the helper backing SPARQL Update's `LOAD <url>`) used to
+/// write fetched triples straight into the store via `store.add_quad`
+/// inside the `apply_prepared_update_with_options` op loop, bypassing the
+/// `pending_inserts` buffer every other insert-producing op uses -- which
+/// meant the fetched triples never reached the end-of-request
+/// `apply_reasoner_delta` call, so a rule depending on `LOAD`-ed data never
+/// fired. Fixed by having `load_fetched` return the translated quads for
+/// the caller to buffer into `pending_inserts`, instead of writing them
+/// directly.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_load_allow_turtle_triggers_reasoner_inference() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/data.ttl"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(SAMPLE_TURTLE)
+                .insert_header("content-type", "text/turtle"),
+        )
+        .mount(&mock_server)
+        .await;
+
+    let url = format!("{}/data.ttl", mock_server.uri());
+    let server =
+        common::TestServer::start_writable_with_network_policy("", NetworkPolicy::Allow).await;
+
+    let rules = format!(
+        "PREFIX ex: <http://example.org/>\nex:Derived[?x] :- [?x, <{SAMPLE_PREDICATE}>, ?y] .\n"
+    );
+    let rules_resp = server
+        .client
+        .post(server.dataset_rules_url("ds"))
+        .header("Content-Type", "text/x-datalog")
+        .body(rules)
+        .send()
+        .await
+        .expect("rules post failed");
+    assert_eq!(
+        rules_resp.status(),
+        200,
+        "POST /ds/rules must succeed: {}",
+        rules_resp.status()
+    );
+
+    let status = sparql_update(&server, &format!("LOAD <{url}>")).await;
+    assert_eq!(status, 200, "LOAD must return 200 OK");
+
+    let ask = format!("ASK {{ <{SAMPLE_SUBJECT}> a <http://example.org/Derived> }}");
+    assert!(
+        sparql_ask(&server, &ask).await,
+        "LOAD-ed base fact must have been fed to the reasoner and produced the \
+         derived fact"
+    );
+}

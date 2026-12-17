@@ -31,6 +31,8 @@ Contact: hovlanddag@gmail.com
 
 use crate::AppState;
 use crate::persistence::{LogEntry, to_repr};
+use crate::reasoner_delta::apply_reasoner_delta;
+use crate::sparql_update::translate_to_main_ids;
 use axum::{
     extract::{Multipart, Path, State},
     http::{HeaderMap, StatusCode, header},
@@ -161,9 +163,10 @@ pub async fn dataset_rml_post(
         return (StatusCode::FORBIDDEN, "Server is in read-only mode").into_response();
     }
 
-    let Some(ds_lock) = state.registry.read().await.get(&name) else {
+    let Some(entry) = state.registry.read().await.get_entry(&name) else {
         return (StatusCode::NOT_FOUND, "Dataset not found").into_response();
     };
+    let ds_lock = entry.store;
 
     let materialized = match materialize_multipart(&mut multipart).await {
         Ok(m) => m,
@@ -204,17 +207,22 @@ pub async fn dataset_rml_post(
     }
 
     let mut store = ds_lock.write().await;
-    for q in &quads {
-        let graph = store.add_resource(tmp_store.resources.get_graph_element(q.triple_id).clone());
-        let s = store.add_resource(tmp_store.resources.get_graph_element(q.subject).clone());
-        let p = store.add_resource(tmp_store.resources.get_graph_element(q.predicate).clone());
-        let o = store.add_resource(tmp_store.resources.get_graph_element(q.obj).clone());
-        store.add_quad(dag_rdf::ingress::Quad {
-            triple_id: graph,
-            subject: s,
-            predicate: p,
-            obj: o,
-        });
+    // Translate into the live store's ID space, then route through the
+    // dataset's active reasoner (if any) -- the same way every other
+    // insertion path does. Writing straight into `store` here would bypass
+    // the reasoner the same way CLEAR/DROP did before #774; see
+    // [#775](https://github.com/daghovland/rdf-datalog/issues/775).
+    let new_quads = translate_to_main_ids(&mut store, &tmp_store);
+    let reasoner_slot = entry.reasoner.read().await;
+    if let Some(ref reasoner_arc) = *reasoner_slot {
+        let mut reasoner = reasoner_arc.lock().await;
+        if let Err(e) = apply_reasoner_delta(&mut reasoner, &mut store, &[], &new_quads) {
+            return e.into_response();
+        }
+    } else {
+        for q in new_quads {
+            store.add_quad(q);
+        }
     }
 
     (

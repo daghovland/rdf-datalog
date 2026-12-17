@@ -281,3 +281,59 @@ async fn ottr_post_write_permission_required() {
         .expect("request failed");
     assert_eq!(resp.status().as_u16(), 401, "missing key must return 401");
 }
+
+/// 10. Regression coverage for
+/// [#775](https://github.com/daghovland/rdf-datalog/issues/775), a
+/// follow-up to [#774](https://github.com/daghovland/rdf-datalog/issues/774):
+/// `POST /{name}/ottr` used to look up only the dataset's store
+/// (`registry.get`), bypassing its reasoner cell entirely when inserting
+/// the expanded triples, so a rule depending on OTTR-expanded data never
+/// fired. Fixed by using `registry.get_entry` and routing the expanded
+/// quads through `apply_reasoner_delta`, mirroring #774's CLEAR/DROP fix
+/// and rml_endpoint's equivalent fix.
+#[tokio::test]
+async fn ottr_post_triggers_reasoner_inference() {
+    let server = common::TestServer::start_writable("").await;
+
+    let rules = r#"
+PREFIX ex: <http://example.com/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+ex:KnownThing[?x] :- [?x, rdf:type, ex:Thing] .
+"#;
+    let rules_resp = server
+        .client
+        .post(server.dataset_rules_url(DS))
+        .header("Content-Type", "text/x-datalog")
+        .body(rules.to_string())
+        .send()
+        .await
+        .expect("rules post failed");
+    assert_eq!(rules_resp.status(), 200, "POST /ds/rules must succeed");
+
+    let form = Form::new().part("document", Part::text(COMBINED));
+
+    let resp = server
+        .client
+        .post(server.dataset_ottr_url(DS))
+        .multipart(form)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(resp.status(), 200);
+
+    let ask = "ASK { <http://example.com/Widget> a <http://example.com/KnownThing> }";
+    let resp = server
+        .client
+        .get(server.sparql_query_url(ask))
+        .header("Accept", "application/sparql-results+json")
+        .send()
+        .await
+        .expect("query request failed");
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.expect("invalid JSON");
+    assert_eq!(
+        body["boolean"], true,
+        "OTTR-expanded triples must have been fed to the reasoner and produced the \
+         derived fact; got: {body}"
+    );
+}

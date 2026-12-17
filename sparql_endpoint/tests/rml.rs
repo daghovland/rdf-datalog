@@ -634,3 +634,62 @@ async fn rml_map_with_named_graph_returns_nquads() {
         "expected the named graph IRI as the quad's 4th term, got:\n{body}"
     );
 }
+
+/// 7. Regression coverage for
+/// [#775](https://github.com/daghovland/rdf-datalog/issues/775), a
+/// follow-up to [#774](https://github.com/daghovland/rdf-datalog/issues/774):
+/// `POST /{name}/rml` used to look up only the dataset's store
+/// (`registry.get`), bypassing its reasoner cell entirely when inserting
+/// the mapped triples, so a rule depending on RML-mapped data never fired.
+/// Fixed by using `registry.get_entry` and routing the mapped quads
+/// through `apply_reasoner_delta`, mirroring #774's CLEAR/DROP fix.
+#[tokio::test]
+async fn rml_post_triggers_reasoner_inference() {
+    let server = common::TestServer::start_writable("").await;
+
+    let rules = r#"
+PREFIX ex: <http://example.com/>
+ex:HasName[?x] :- ex:name[?x, ?y] .
+"#;
+    let rules_resp = server
+        .client
+        .post(server.dataset_rules_url(DS))
+        .header("Content-Type", "text/x-datalog")
+        .body(rules.to_string())
+        .send()
+        .await
+        .expect("rules post failed");
+    assert_eq!(rules_resp.status(), 200, "POST /ds/rules must succeed");
+
+    let form = Form::new()
+        .part(
+            "mapping",
+            Part::text(PEOPLE_MAPPING).file_name("mapping.ttl"),
+        )
+        .part("people.csv", Part::text(PEOPLE_CSV).file_name("people.csv"));
+
+    let resp = server
+        .client
+        .post(server.dataset_rml_url(DS))
+        .multipart(form)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(resp.status(), 200);
+
+    let ask = "ASK { <http://example.com/Person/1> a <http://example.com/HasName> }";
+    let resp = server
+        .client
+        .get(server.sparql_query_url(ask))
+        .header("Accept", "application/sparql-results+json")
+        .send()
+        .await
+        .expect("query request failed");
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.expect("invalid JSON");
+    assert_eq!(
+        body["boolean"], true,
+        "RML-mapped triples must have been fed to the reasoner and produced the \
+         derived fact; got: {body}"
+    );
+}

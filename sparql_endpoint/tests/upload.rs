@@ -246,3 +246,61 @@ async fn concurrent_uploads_to_different_named_graphs_both_land_correctly() {
         "graph B must not contain graph A's data: {body_b}"
     );
 }
+
+/// Regression coverage for
+/// [#775](https://github.com/daghovland/rdf-datalog/issues/775), a
+/// follow-up to [#774](https://github.com/daghovland/rdf-datalog/issues/774):
+/// `POST /upload` used to write parsed triples straight into the store via
+/// `store.named_graphs.add_quad`, never notifying an active
+/// `IncrementalReasoner`. Unlike #774's CLEAR/DROP bug (a deletion
+/// bypassing the reasoner, leaving *stale* derived facts around), this is
+/// an insertion-side bypass: the symptom is a *missing* inference after an
+/// upload, since the reasoner never gets told the new base facts exist.
+#[tokio::test]
+async fn upload_triggers_reasoner_inference() {
+    let server = common::TestServer::start_writable("").await;
+
+    let rules = r#"
+PREFIX ex: <http://example.org/>
+ex:derived[?x] :- [?x, ex:marker, ?y] .
+"#;
+    let rules_resp = server
+        .client
+        .post(server.dataset_rules_url("ds"))
+        .header("Content-Type", "text/x-datalog")
+        .body(rules.to_string())
+        .send()
+        .await
+        .expect("rules post failed");
+    assert_eq!(rules_resp.status(), 200, "POST /ds/rules must succeed");
+
+    let turtle = r#"
+        @prefix ex: <http://example.org/> .
+        ex:a ex:marker ex:a .
+    "#;
+    let resp = server
+        .client
+        .post(format!("{}/upload", server.base_url))
+        .header("content-type", "text/turtle")
+        .body(turtle)
+        .send()
+        .await
+        .expect("upload request failed");
+    assert_eq!(resp.status(), 200, "upload must succeed");
+
+    let ask = "ASK { <http://example.org/a> a <http://example.org/derived> }";
+    let resp = server
+        .client
+        .get(server.sparql_query_url(ask))
+        .header("Accept", "application/sparql-results+json")
+        .send()
+        .await
+        .expect("query request failed");
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.expect("invalid JSON");
+    assert_eq!(
+        body["boolean"], true,
+        "uploaded base fact must have been fed to the reasoner and produced the \
+         derived fact; got: {body}"
+    );
+}

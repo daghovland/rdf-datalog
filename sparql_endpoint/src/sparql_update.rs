@@ -1338,6 +1338,15 @@ pub fn apply_prepared_update_with_options(
                             // LOAD SILENT: suppress network errors per SPARQL 1.1 Update spec.
                         }
                         Ok((bytes, content_type)) => {
+                            // `load_fetched` only parses and interns -- it
+                            // does not write quads into `store` directly, so
+                            // the loaded data flows through the same
+                            // pending_inserts buffer (and therefore the same
+                            // end-of-request `apply_reasoner_delta` call) as
+                            // every other insert-producing op in this
+                            // function. Writing straight to `store` here
+                            // would bypass the active reasoner the same way
+                            // CLEAR/DROP did before #774 -- see #775.
                             let parse_result = load_fetched(
                                 store,
                                 &bytes,
@@ -1345,10 +1354,13 @@ pub fn apply_prepared_update_with_options(
                                 into.as_deref(),
                                 &source,
                             );
-                            if let Err(e) = parse_result
-                                && !silent
-                            {
-                                return Err(e.into());
+                            match parse_result {
+                                Ok(quads) => pending_inserts.extend(quads),
+                                Err(e) if !silent => return Err(e.into()),
+                                Err(_) => {
+                                    // LOAD SILENT: suppress parse/format
+                                    // errors per the SPARQL 1.1 Update spec.
+                                }
                             }
                         }
                     }
@@ -1724,18 +1736,27 @@ pub(crate) fn read_capped_response(
     Ok((buf, content_type))
 }
 
-/// Parse `bytes` as RDF and insert all triples into `store`.
+/// Parse `bytes` as RDF, intern the resulting terms into `store`, and return
+/// the resulting quads (ids valid in `store`) -- without writing them into
+/// `store.named_graphs`.
 ///
 /// The format is inferred from `content_type`.  Triples go into `into_graph`
 /// (a named graph IRI) or the default graph when `into_graph` is `None`.
 /// `source_url` is used as the Turtle base IRI for resolving relative IRIs.
+///
+/// Callers must apply the returned quads to `store` themselves (buffering
+/// them through `pending_inserts` in [`apply_prepared_update_with_options`],
+/// so they flow through the same end-of-request `apply_reasoner_delta` call
+/// as every other insert-producing update op -- see #775). Writing directly
+/// to `store` from here, as this function used to do, would bypass an active
+/// `IncrementalReasoner` entirely.
 fn load_fetched(
     store: &mut Datastore,
     bytes: &[u8],
     content_type: &str,
     into_graph: Option<&str>,
     source_url: &str,
-) -> Result<(), String> {
+) -> Result<Vec<ingress::Quad>, String> {
     // Strip content-type parameters (e.g. `text/turtle; charset=utf-8`).
     let ct = content_type
         .split(';')
@@ -1803,10 +1824,7 @@ fn load_fetched(
             }
         })
         .collect();
-    for q in quads {
-        store.add_quad(q);
-    }
-    Ok(())
+    Ok(quads)
 }
 
 /// Convenience wrapper: parse, discard log entries, apply.
