@@ -172,6 +172,12 @@ pub(crate) fn eval_triple_pattern_core(
     let g = match active_graph {
         ActiveGraph::Fixed(id) => Some(*id),
         ActiveGraph::Variable(v) => sub.get(v).and_then(|val| val.to_id(datastore)),
+        // Reuse the exact unconstrained (`None`-graph) scan `Variable`
+        // already gets when unbound — `quads_matching` then scans every
+        // graph, including the default graph's own id-0 quads, since they
+        // live in the same `named_graphs` `QuadTable` as every other
+        // graph. See issue #834.
+        ActiveGraph::Union => None,
     };
     let s_match = match forced_subject {
         Some(id) => MatchTerm::Bound(id),
@@ -201,12 +207,35 @@ pub(crate) fn eval_triple_pattern_core(
     // otherwise drop quads via the `ok` check below and under-produce. When
     // that gate fails we still cap the produced solutions, just after a full
     // scan.
+    // Under `Union`, the same (subject, predicate, object) triple can be
+    // stored in more than one named graph and is scanned once per graph
+    // that holds it — a quad-level `LIMIT` pushdown would then drop
+    // duplicate-triple quads via the dedup check below *before* reaching
+    // the budget, under-producing distinct solutions. Gate the pushdown
+    // off for `Union` the same way `forced_subject`/`pattern_repeats_variable`
+    // already gate it off for their own under-production hazards; the
+    // "always-safe backstop" `budget` check after the loop still applies.
+    // See issue #834.
     let quad_limit = match budget {
-        Some(b) if forced_subject.is_none() && !pattern_repeats_variable(tp, active_graph) => {
+        Some(b)
+            if forced_subject.is_none()
+                && !pattern_repeats_variable(tp, active_graph)
+                && !matches!(active_graph, ActiveGraph::Union) =>
+        {
             Some(b)
         }
         _ => None,
     };
+
+    // `Union` mode treats the store as one RDF graph (a *set* of triples):
+    // the same triple asserted in two named graphs must surface as one
+    // solution, not one per graph it happens to be stored in. Track seen
+    // (subject, predicate, object) triples and skip repeats. Only
+    // meaningful under `Union` — `Fixed`/`Variable` already scan at most
+    // one graph's quads, which can't contain the same triple twice (the
+    // quad table dedups within a single graph). See issue #834.
+    let mut seen_triples: Option<HashSet<(GraphElementId, GraphElementId, GraphElementId)>> =
+        matches!(active_graph, ActiveGraph::Union).then(HashSet::new);
 
     for quad in datastore.quads_matching_limited(g, s, p, o, quad_limit) {
         // Per-candidate check (issue #372): the loop enumerating matching
@@ -214,6 +243,11 @@ pub(crate) fn eval_triple_pattern_core(
         // dense/unselective pattern (e.g. an unbound predicate over a large
         // graph).
         deadline.check()?;
+        if let Some(seen) = &mut seen_triples {
+            if !seen.insert((quad.subject, quad.predicate, quad.obj)) {
+                continue;
+            }
+        }
         let mut new_sub = sub.clone();
         let mut ok = true;
 

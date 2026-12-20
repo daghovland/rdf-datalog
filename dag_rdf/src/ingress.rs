@@ -22,6 +22,16 @@ pub type QuadListIndex = usize;
 /// The IRI used for the default (unnamed) graph, matching DagSemTools convention.
 pub const DEFAULT_GRAPH_IRI: &str = "urn:x-arq:DefaultGraph";
 
+/// Pseudo-graph IRI recognized in a query's own `FROM` clause to request
+/// that the default graph for that query be the union of every named graph
+/// (plus the real default graph's own triples — see
+/// `sparql_parser::execute::ActiveGraph::Union`'s doc comment for the
+/// rationale). This is Apache Jena/ARQ's own convention, reused verbatim
+/// (not a Dagalog invention) so it's recognizable to anyone coming from
+/// Jena/Fuseki. See issue
+/// [#834](https://github.com/daghovland/rdf-datalog/issues/834).
+pub const UNION_GRAPH_IRI: &str = "urn:x-arq:UnionGraph";
+
 /// The element ID reserved for the default graph. Always 0, pre-populated in GraphElementManager.
 pub const DEFAULT_GRAPH_ELEMENT_ID: GraphElementId = 0;
 

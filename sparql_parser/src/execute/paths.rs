@@ -137,6 +137,13 @@ pub(crate) fn zero_hop_all_nodes(
                 }
             }
         },
+        // Unconstrained scan over every graph at once (no per-graph
+        // binding, no fan-out) — same "search once, unscoped" shape as the
+        // `bgp.rs` core match. `graph_nodes(datastore, None)` already
+        // dedups via its `HashSet` return type, so no separate dedup is
+        // needed here the way `eval_triple_pattern_core` needs one for
+        // quads. See issue #834.
+        ActiveGraph::Union => push_for_graph(&mut results, None, None),
     }
     results
 }
@@ -497,6 +504,9 @@ pub(crate) fn eval_path_pattern(
             let g = match active_graph {
                 ActiveGraph::Fixed(id) => Some(*id),
                 ActiveGraph::Variable(v) => sub.get(v).and_then(|val| val.to_id(datastore)),
+                // Same unconstrained scan as `eval_triple_pattern_core`'s
+                // core match — see issue #834.
+                ActiveGraph::Union => None,
             };
             let s_match = resolve_match_term(subject_term, &sub, datastore);
             let o_match = resolve_match_term(object_term, &sub, datastore);
@@ -513,11 +523,23 @@ pub(crate) fn eval_path_pattern(
                 .filter_map(|gel| datastore.resources.resource_map.get(gel).copied())
                 .collect();
 
+            // Same triple-level dedup rationale as `eval_triple_pattern_core`:
+            // under `Union`, the same (subject, predicate, object) triple
+            // can be scanned once per named graph that holds it. See issue
+            // #834.
+            let mut seen_triples: Option<HashSet<(GraphElementId, GraphElementId, GraphElementId)>> =
+                matches!(active_graph, ActiveGraph::Union).then(HashSet::new);
+
             let mut results = Vec::new();
             for quad in datastore.quads_matching(g, s, None, o) {
                 deadline.check()?;
                 if excluded_ids.contains(&quad.predicate) {
                     continue;
+                }
+                if let Some(seen) = &mut seen_triples {
+                    if !seen.insert((quad.subject, quad.predicate, quad.obj)) {
+                        continue;
+                    }
                 }
                 let mut new_sub = sub.clone();
                 let mut ok = true;
@@ -776,6 +798,14 @@ pub(crate) fn transitive_closure(
                                 .collect(),
                         }
                     }
+                    // Unlike `Variable` with an unbound `?g` (which fans
+                    // out into one scope per named graph, each binding a
+                    // different `?g`), `Union` carries no variable to
+                    // bind, so it gets exactly one scope that scans every
+                    // graph unconstrained (`gid: None`) — matching the
+                    // "search unconstrained once" shape used everywhere
+                    // else `Union` appears in this file. See issue #834.
+                    ActiveGraph::Union => vec![(sub.clone(), ActiveGraph::Union, None)],
                 };
 
             let mut results = Vec::new();
