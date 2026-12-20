@@ -491,27 +491,26 @@ const SUPERSEDED_PAIR_FIXTURE: &str = r#"
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix decision: <https://dagalog.no/id/decision/> .
-@prefix agent: <https://dagalog.no/ns/agentprov/session#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
 
-agent:dag a prov:Person ; rdfs:label "Dag Hovland" .
+session:dag a prov:Person ; rdfs:label "Dag Hovland" .
 
 decision:9001 a bl:Decision ;
     bl:decisionNumber 9001 ;
     bl:decisionText "Zebrafish fixtures use the old widget format." ;
     bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-    prov:wasAttributedTo agent:dag .
+    prov:wasAttributedTo session:dag .
 
 decision:9002 a bl:Decision ;
     bl:decisionNumber 9002 ;
     bl:decisionText "Zebrafish fixtures use the new widget format, replacing decision 9001." ;
     bl:decidedAt "2026-02-01T00:00:00Z"^^xsd:dateTime ;
-    prov:wasAttributedTo agent:dag ;
+    prov:wasAttributedTo session:dag ;
     bl:supersedes decision:9001 .
 "#;
 
 /// Every `backlog/decisions/*.ttl` file must parse cleanly on its own.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn all_decision_files_parse() {
     for f in all_decision_files() {
         load(&[&repo_path(BL_VOCAB), &repo_path(AGP_VOCAB), &f]);
@@ -521,7 +520,6 @@ fn all_decision_files_parse() {
 /// The merged decision corpus must conform to the bl:/agp: shapes -- the
 /// guard that makes a malformed new decision fail CI.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_corpus_conforms_to_shapes() {
     let report = validate_decisions(&load_all_decisions());
     assert!(
@@ -535,7 +533,6 @@ fn decision_corpus_conforms_to_shapes() {
 /// `https://dagalog.no/id/decision/<N>` and whose `bl:decisionNumber` is
 /// `<N>` -- so file name, IRI and number can never drift apart.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_file_name_iri_and_number_agree() {
     let query = r#"
         PREFIX bl: <https://dagalog.no/ns/backlog#>
@@ -574,7 +571,6 @@ fn decision_file_name_iri_and_number_agree() {
 /// `decision_search` matches case-insensitively: an upper-case keyword finds
 /// a seeded decision whose text has it in lower case.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_search_finds_seeded_decision_case_insensitively() {
     let ds = load_all_decisions();
     let query = with_values(&query_file("decision_search"), r#""TIBERIUS""#);
@@ -595,7 +591,6 @@ fn decision_search_finds_seeded_decision_case_insensitively() {
 
 /// `decision_search` reports which decision superseded a match.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_search_reports_superseding_decision() {
     let ds = load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE);
     let query = with_values(&query_file("decision_search"), r#""zebrafish""#);
@@ -620,7 +615,6 @@ fn decision_search_reports_superseding_decision() {
 /// `all_active_decisions` leaves out a superseded decision but keeps the one
 /// that superseded it, and keeps the real (never-superseded) seed decisions.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn all_active_decisions_excludes_superseded() {
     let ds = load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE);
     let result = run_sparql_query(&ds, &query_file("all_active_decisions")).unwrap();
@@ -642,7 +636,6 @@ fn all_active_decisions_excludes_superseded() {
 /// The superseded-pair fixture is itself valid, so the malformed cases below
 /// fail for their own reason and not because the baseline is broken.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn superseded_pair_fixture_conforms() {
     let report = validate_decisions(&load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE));
     assert!(
@@ -658,10 +651,10 @@ const MALFORMED_PREFIXES: &str = r#"
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix decision: <https://dagalog.no/id/decision/> .
-@prefix agent: <https://dagalog.no/ns/agentprov/session#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
 @prefix ex: <http://example.com/ns#> .
-agent:dag a prov:Person ; rdfs:label "Dag Hovland" .
-agent:bot a prov:SoftwareAgent ; rdfs:label "Some agent" .
+session:dag a prov:Person ; rdfs:label "Dag Hovland" .
+session:bot a prov:SoftwareAgent ; rdfs:label "Some agent" .
 "#;
 
 /// Validate the real corpus plus one malformed decision, and assert it fails
@@ -685,20 +678,18 @@ fn assert_malformed(decision_turtle: &str, focus: &str, needle: &str) {
 }
 
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_missing_text_fails_validation() {
     assert_malformed(
         r#"decision:9101 a bl:Decision ;
             bl:decisionNumber 9101 ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo agent:dag ."#,
+            prov:wasAttributedTo session:dag ."#,
         "https://dagalog.no/id/decision/9101",
         "bl:decisionText",
     );
 }
 
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_text_too_long_fails_validation() {
     let long_text = "a".repeat(301);
     assert_malformed(
@@ -707,7 +698,7 @@ fn decision_text_too_long_fails_validation() {
             bl:decisionNumber 9102 ;
             bl:decisionText "{long_text}" ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo agent:dag ."#
+            prov:wasAttributedTo session:dag ."#
         ),
         "https://dagalog.no/id/decision/9102",
         "bl:decisionText",
@@ -717,21 +708,19 @@ fn decision_text_too_long_fails_validation() {
 /// A second decision reusing a real decision's number (1) under a different
 /// IRI is caught by the `sh:sparql` uniqueness constraint.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn duplicate_decision_number_fails_validation() {
     assert_malformed(
         r#"decision:9103 a bl:Decision ;
             bl:decisionNumber 1 ;
             bl:decisionText "A decision that accidentally reuses number 1." ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo agent:dag ."#,
+            prov:wasAttributedTo session:dag ."#,
         "https://dagalog.no/id/decision/9103",
         "unique",
     );
 }
 
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn supersedes_non_decision_fails_validation() {
     assert_malformed(
         r#"ex:notADecision a bl:Label ; rdfs:label "not a decision" .
@@ -739,33 +728,31 @@ fn supersedes_non_decision_fails_validation() {
             bl:decisionNumber 9104 ;
             bl:decisionText "A decision superseding something that is not a decision." ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo agent:dag ;
+            prov:wasAttributedTo session:dag ;
             bl:supersedes ex:notADecision ."#,
         "https://dagalog.no/id/decision/9104",
-        "bl:supersedes",
+        "must point at another bl:Decision",
     );
 }
 
 /// Superseding needs Dag: a decision carrying `bl:supersedes` must be
 /// attributed to a `prov:Person`, not a software agent.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn supersession_by_software_agent_fails_validation() {
     assert_malformed(
         r#"decision:9105 a bl:Decision ;
             bl:decisionNumber 9105 ;
             bl:decisionText "An agent superseding decision 1 on its own." ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo agent:bot ;
+            prov:wasAttributedTo session:bot ;
             bl:supersedes decision:1 ."#,
         "https://dagalog.no/id/decision/9105",
-        "prov:Person",
+        "not a software agent",
     );
 }
 
 /// Both decision-log queries run without error against the real corpus.
 #[test]
-#[ignore = "decision log not implemented yet, #844"]
 fn decision_queries_run_without_error() {
     let ds = load_all_decisions();
     for name in ["decision_search", "all_active_decisions"] {

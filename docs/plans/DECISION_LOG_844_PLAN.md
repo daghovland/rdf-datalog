@@ -97,7 +97,7 @@ its own.
 7. Malformed decisions fail validation, each in isolation: missing text,
    text that is too long, a duplicate number, a `bl:supersedes` target that
    is not a decision, and a supersession attributed to a software agent.
-8. Both new queries are added to `all_queries_run_without_error`.
+8. Both new queries run without error against the real corpus.
 
 ## Seed decisions
 

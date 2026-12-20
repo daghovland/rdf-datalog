@@ -1,0 +1,24 @@
+# "Is there already a settled decision about this?" -- case-insensitive
+# substring search over every bl:Decision's bl:decisionText (the decision
+# log, #844: backlog/decisions/*.ttl). Returns superseded decisions too,
+# with ?supersededBy bound to the decision that replaced it, so a match on
+# an old ruling points straight at the current one. Unbound ?supersededBy
+# means the decision is active.
+#
+# Parameterized via the VALUES line below -- pass a different keyword on
+# the command line without editing this file:
+#   provenance/queries/run.sh decision_search '"tiberius"'
+# Shipped searching for "sql".
+
+PREFIX bl: <https://dagalog.no/ns/backlog#>
+
+SELECT ?number ?decision ?text ?decidedAt ?supersededBy WHERE {
+  VALUES ?keyword { "sql" }
+  ?decision a bl:Decision ;
+    bl:decisionNumber ?number ;
+    bl:decisionText ?text ;
+    bl:decidedAt ?decidedAt .
+  FILTER (CONTAINS(LCASE(STR(?text)), LCASE(STR(?keyword))))
+  OPTIONAL { ?supersededBy bl:supersedes ?decision }
+}
+ORDER BY ?number

@@ -1,7 +1,9 @@
 @prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 # SHACL shapes validating this repo's own backlog policy (CLAUDE.md,
 # "Github backlog" section) and the structural invariants `vocabulary.ttl`
@@ -122,4 +124,94 @@ bl:WorkItemRequiredFieldsShape
         sh:minCount 1 ;
         sh:maxCount 1 ;
         sh:message "Every bl:WorkItem needs exactly one bl:state." ;
+    ] .
+
+# ── Decision log (#844) ──────────────────────────────────────────────────────
+#
+# See MODELING_NOTES.md "bl:Decision: the decision log (#844)". These shapes
+# only make sense over the MERGED decision corpus (vocabulary + every
+# ../decisions/*.ttl together): bl:supersedes points from one decision file
+# into another, and number uniqueness is a cross-file property. See
+# tests/provenance_queries.rs's decision-log section.
+#
+# What SHACL can check here is structural only (a missing field, a duplicate
+# number, a bl:supersedes target that is not a decision, a supersession not
+# attributed to a person). It cannot tell that two active decisions
+# contradict each other in meaning: that rule is procedural (CLAUDE.md step
+# 2b: search the log first, ask the repo owner before superseding).
+
+bl:DecisionShape
+    a sh:NodeShape ;
+    sh:targetClass bl:Decision ;
+    sh:property [
+        sh:path bl:decisionNumber ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 1 ;
+        sh:message "Every bl:Decision needs exactly one positive xsd:integer bl:decisionNumber." ;
+    ] ;
+    sh:property [
+        sh:path bl:decisionText ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:minLength 10 ;
+        sh:maxLength 300 ;
+        sh:message "Every bl:Decision needs exactly one bl:decisionText of 10-300 characters: one sentence, a log entry, not a design doc." ;
+    ] ;
+    sh:property [
+        sh:path bl:decidedAt ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:dateTime ;
+        sh:message "Every bl:Decision needs exactly one xsd:dateTime bl:decidedAt." ;
+    ] ;
+    sh:property [
+        sh:path prov:wasAttributedTo ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:nodeKind sh:IRI ;
+        sh:message "Every bl:Decision needs exactly one prov:wasAttributedTo: the prov:Person or prov:SoftwareAgent who decided." ;
+    ] ;
+    sh:property [
+        sh:path bl:decisionRelatesTo ;
+        sh:nodeKind sh:IRI ;
+        sh:message "bl:decisionRelatesTo must point at an issue/PR IRI." ;
+    ] ;
+    sh:property [
+        sh:path bl:supersedes ;
+        sh:class bl:Decision ;
+        sh:message "bl:supersedes must point at another bl:Decision." ;
+    ] ;
+    # Backstop for two concurrent branches picking the same next number.
+    # This catches the collision in CI; it does not prevent it (see
+    # MODELING_NOTES.md for why no reservation scheme is attempted).
+    # Full IRIs rather than sh:prefixes, as in this repo's SHACL-SPARQL test
+    # fixtures, to avoid the sh:declare setup.
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "bl:decisionNumber must be unique: another bl:Decision already uses this number." ;
+        sh:select """
+            SELECT $this ?value WHERE {
+                $this <https://dagalog.no/ns/backlog#decisionNumber> ?value .
+                ?other a <https://dagalog.no/ns/backlog#Decision> ;
+                    <https://dagalog.no/ns/backlog#decisionNumber> ?value .
+                FILTER (?other != $this)
+            }
+        """ ;
+    ] .
+
+# The mechanical half of "superseding a decision needs the repo owner": a
+# decision that supersedes another must be attributed to a prov:Person. An
+# agent that records a supersession the repo owner approved in chat
+# attributes it to him and says when/how he approved in the decision text.
+# Checked with sh:class prov:Person on an explicit type triple, which every
+# decision file asserts for the person it names.
+bl:SupersedingDecisionByPersonShape
+    a sh:NodeShape ;
+    sh:targetSubjectsOf bl:supersedes ;
+    sh:property [
+        sh:path prov:wasAttributedTo ;
+        sh:class prov:Person ;
+        sh:message "A bl:Decision that bl:supersedes another must be prov:wasAttributedTo a prov:Person (the repo owner), not a software agent." ;
     ] .

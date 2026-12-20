@@ -1,0 +1,23 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Decision log entry (#844). Never edit a committed decision: change it by
+# adding a new decision that bl:supersedes this one, with the repo owner's
+# approval. See CLAUDE.md step 2b and backlog/ontology/MODELING_NOTES.md.
+# Decided by Dag in chat on 2026-12-20 and recorded in issue #846.
+
+session:dag a prov:Person ;
+    rdfs:label "Dag Hovland" .
+
+decision:3 a bl:Decision ;
+    bl:decisionNumber 3 ;
+    bl:decisionText "Azure AD authentication for the MS SQL Server source uses Workload Identity Federation (secretless federated credentials via azure_identity's WorkloadIdentityCredential), not client-secret service-principal auth." ;
+    bl:decidedAt "2026-12-20T20:47:45Z"^^xsd:dateTime ;
+    prov:wasAttributedTo session:dag ;
+    bl:decisionRelatesTo ghissues:846 .
