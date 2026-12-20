@@ -78,7 +78,12 @@ All code changes (bug fixes, features) follow this workflow:
    ```bash
    provenance/queries/run.sh related_to_crate crate:crate_name
    ```
-   Read any hits' `agp:summaryText` (or the shorter `agp:abstractText` when present) before starting — this is how past decisions actually get reused instead of re-litigated. Note which files/crates you checked and what you found (or didn't); step 6 requires reporting this in the PR description, in the fixed format below, so record it now rather than reconstructing it later.
+   Read any hits' `agp:summaryText` (or the shorter `agp:abstractText` when present) before starting — this is how past decisions actually get reused instead of re-litigated. Also search the **decision log** ([#844](https://github.com/daghovland/rdf-datalog/issues/844), `backlog/decisions/decision-<N>.ttl`) for anything relevant to the issue, with a keyword or two:
+   ```bash
+   provenance/queries/run.sh decision_search '"keyword"'
+   provenance/queries/run.sh all_active_decisions
+   ```
+   If what you are about to do would contradict or change an existing **active** decision, stop and ask Dag. Do not add a decision that disagrees with an active one, and do not add a `bl:supersedes` link yourself without his say-so. A superseding decision is attributed to Dag (`prov:wasAttributedTo` a `prov:Person`; SHACL enforces this), and when he approved it in chat, its text says so. Never edit a committed decision file; supersede it instead. To log a new decision (yours or one Dag makes in chat), add `backlog/decisions/decision-<N>.ttl` with `<N>` = current highest number + 1, copying an existing file's shape: one sentence of at most 300 characters. SHACL checks structure only (fields, unique numbers, that `bl:supersedes` points at a decision); whether two decisions contradict in meaning is something only reading them can tell. See [`backlog/ontology/MODELING_NOTES.md`](backlog/ontology/MODELING_NOTES.md) "`bl:Decision`: the decision log (#844)". Note which files/crates you checked and what you found (or didn't); step 6 requires reporting this in the PR description, in the fixed format below, so record it now rather than reconstructing it later.
 
    **Trace format (required in the PR description, step 6):** a `## Prior provenance checked` section with two lines, so the outcome is greppable and consistent across PRs rather than free-form prose that could be phrased differently every time:
    ```

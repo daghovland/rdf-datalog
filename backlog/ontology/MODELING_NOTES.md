@@ -573,6 +573,142 @@ header comment (added to `regenerate.rs`'s existing output header) is kept
 alongside the triple for quick visual inspection -- the queryable triple
 is additive, not a replacement.
 
+## `bl:Decision`: the decision log (#844)
+
+[Issue #844](https://github.com/daghovland/rdf-datalog/issues/844) (part of
+the agent-provenance epic
+[#306](https://github.com/daghovland/rdf-datalog/issues/306)) adds a short,
+append-only log of numbered one-sentence decisions under
+`backlog/decisions/decision-<N>.ttl`, for agents to search before starting
+work. Plan:
+[`docs/plans/DECISION_LOG_844_PLAN.md`](../../docs/plans/DECISION_LOG_844_PLAN.md).
+The issue's first sketch suggested reusing several existing terms. Checked
+against this vocabulary, most of those reuses turned out to carry RDFS
+domain entailments that would be wrong for a decision, so the vocabulary
+differs from the sketch in the following ways.
+
+**`bl:Decision` is not a `bl:WorkItem`, and it is a `prov:Entity`.** A
+decision is not a unit of work. It is in both `owl:AllDisjointClasses`
+groups, next to `bl:WorkItem`/`bl:Crate`/etc. Who decided is recorded with
+`prov:wasAttributedTo` (the issue sketched a bespoke `bl:decidedBy`), the
+same property and person/agent convention `agentprov-vocabulary.ttl`
+already uses for summaries: `prov:Person` for Dag, `prov:SoftwareAgent` for
+an agent, both under the `https://dagalog.no/ns/agentprov/session#`
+namespace that summaries already use for agents (`session:dag`,
+`session:claudeSonnet5`). `prov:wasAttributedTo`'s domain is `prov:Entity`,
+so the `rdfs:subClassOf prov:Entity` only states explicitly what using it
+entails anyway. A decision recorded during an agent session can add
+`prov:wasGeneratedBy` to that `agp:AgentSession`; the seed decisions don't,
+because none of them has a summarised session.
+
+**Not the same as `agp:Decision`.** `agp:Decision` is one fork in the
+reasoning *inside* a single `agp:TranscriptSummary`, with rejected
+`agp:alternative`s. A `bl:Decision` stands alone, applies repo-wide, and
+stays in force until superseded. The local names collide across the two
+namespaces; the class comments say which is which. No disjointness axiom
+between the two was added, since that would make `bl:` reference `agp:`
+for the first time (see the next point).
+
+**`bl:decisionNumber`, not `bl:number`.** `bl:number` has `rdfs:domain
+bl:WorkItem`. Reusing it would entail every decision is a `bl:WorkItem`,
+which with the disjointness axioms above makes every decision
+inconsistent the moment a reasoner runs (the #298 hazard class). Three
+fixes were considered: widen the domain to `owl:unionOf (bl:WorkItem
+bl:Decision)` (rejected for the same reason `agp:summaryText` got no union
+domain: an untested union axiom over this vocabulary), drop `bl:number`'s
+domain (changes the meaning of a shipped term every loader and query
+relies on), or mint a separate property. A separate property also keeps
+decision numbers and GitHub issue/PR numbers in separate number spaces:
+`?x bl:number 3` should never return both issue #3 and decision 3.
+
+**`bl:decisionText`, not `agp:summaryText` or a new `bl:summaryText`.**
+`agp:summaryText` has no domain and is already shared by two classes, so
+reusing it would be safe as far as entailment goes. It was still not
+reused, for three reasons. Its meaning is "distilled prose explaining the
+reasoning", while a decision text is a ruling. Its shapes enforce 30-4000
+characters, while a decision is capped at 300. And `bl:` would depend on
+`agp:` for the first time, while today only `agp:` references `bl:`. A
+`bl:summaryText` would have been a near-duplicate name of `agp:summaryText`
+with a different meaning, so the property is named for what it holds.
+It is `rdfs:subPropertyOf dcterms:description`, following the
+`agp:abstractText`/`dcterms:abstract` precedent above: DCMI gives
+`dcterms:description` no domain and no range, so this entails nothing.
+
+**`bl:decidedAt`** follows #379's timestamp convention
+(`owl:DatatypeProperty`, `xsd:dateTime`, RFC3339) and is
+`rdfs:subPropertyOf prov:generatedAtTime` (domain `prov:Entity`, already a
+superclass).
+
+**`bl:decisionRelatesTo`, not `bl:relatesToIssue`.** `bl:relatesToIssue`
+has `rdfs:domain bl:PullRequest`, so reusing it would entail every decision
+is a pull request. The new property has domain `bl:Decision`, range
+`bl:WorkItem`. Decision files reference the issue/PR by its GitHub IRI only
+and do not type it: a typed `bl:Issue` stub in a decision file would have
+to satisfy `bl:IssueIsEpicXorHasParentShape`/`bl:WorkItemRequiredFieldsShape`
+and would carry a `bl:state` that goes stale.
+
+**`bl:supersedes`** (`bl:Decision` to `bl:Decision`,
+`rdfs:subPropertyOf dcterms:replaces`, which has no domain or range) is the
+only way to change a decision. There is no stored `isActive` flag: a
+decision is active if nothing supersedes it. A stored flag would have to
+be edited in the old file whenever a new decision lands, which breaks
+append-only, and it could drift from the `bl:supersedes` edges it
+duplicates. `all_active_decisions.sparql` computes it with `FILTER NOT
+EXISTS`.
+
+**Subject IRIs are `https://dagalog.no/id/decision/<N>`**, the first
+dagalog-native resource type to use the `/id/*` slash-URI scheme from
+[#493](https://github.com/daghovland/rdf-datalog/issues/493) (see
+[#566](https://github.com/daghovland/rdf-datalog/issues/566), which was
+waiting for exactly such a resource type). Issues/PRs use GitHub's own IRIs
+because GitHub is their authority; a decision has no other authority than
+this repo.
+
+**One file per decision**, like `provenance/summaries/pr-<N>.ttl`: two
+worktrees adding decisions at the same time touch different files, so
+there is no merge conflict on a shared index file.
+
+**Numbering is not collision-proof, on purpose.** The next number is the
+current maximum plus one, chosen by hand. Two branches can pick the same
+number. The `sh:sparql` uniqueness constraint in `bl:DecisionShape` catches
+that in CI, and the branch that lands second renumbers. The log is written
+rarely enough that a reservation or locking scheme would cost more than the
+occasional renumbering. (Since the file name carries the number, two
+branches adding the same `decision-<N>.ttl` usually also get a git add/add
+conflict on the second merge. The shape covers the cases git doesn't see,
+and the file-name test below keeps names and numbers in step.) The repo's SHACL engine
+supports SHACL-AF `sh:sparql` constraints (`shacl/src/sparql_constraints.rs`),
+so this is a shape and not only a Rust assertion. A Rust test additionally
+checks that each file's name, IRI and number agree.
+
+**The corpus is validated merged, not per file.** `provenance/summaries/`
+validates each file on its own. Decisions can't be: `bl:supersedes`
+targets live in another file, and uniqueness is a cross-file property.
+`tests/provenance_queries.rs` parses each file on its own and runs SHACL
+over all of them together.
+
+**What SHACL can and can't enforce.** It catches structural problems: a
+missing or over-long text, a duplicate number, a `bl:supersedes` target
+that is not a decision, and (via `bl:SupersedingDecisionByPersonShape`) a
+supersession attributed to a software agent rather than to a `prov:Person`,
+which is the mechanical part of "superseding needs Dag". It can't detect
+that two active decisions contradict each other in meaning ("default to
+SQLite" vs. "default to Postgres"); only reading them can. That rule is
+procedural: CLAUDE.md step 2b tells every agent to search the log before
+starting, and to ask Dag before changing settled ground.
+
+**Verified through the reasoner, not only SHACL**, as was done for
+`agp:summaryText` above. With `vocabulary.ttl` loaded as an ontology
+(`dagalog -d backlog/decisions/decision-*.ttl -o backlog/ontology/vocabulary.ttl`),
+`SELECT ?x WHERE { ?x a bl:WorkItem }` returns only the referenced GitHub
+issue/PR IRIs (the range of `bl:decisionRelatesTo`, as intended) and no
+decision; `?x a owl:Nothing` returns nothing; `?x a prov:Entity` returns
+all five decisions; nothing panics. The control case: a scratch copy of
+`decision-1.ttl` using `bl:number` instead of `bl:decisionNumber` derives
+`decision:1 a bl:WorkItem` and, through the disjointness axioms,
+`decision:1 a owl:Nothing`. That is the concrete failure the separate
+property avoids.
+
 ## What's still open (deliberately, past this issue's scope)
 
 - `bl:Label` individuals carry only `rdfs:label` today, no color/description

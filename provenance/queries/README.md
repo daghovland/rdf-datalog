@@ -20,8 +20,8 @@ worked grounding example(s) in `../summaries/`; pass `-D <dir>` to point at
 a different set of `.ttl` files.
 
 The optional second positional argument re-parameterizes a query with a
-`VALUES ?var { ... }` line (`related_to_file`, `related_to_crate` — see
-below) without hand-editing the checked-in `.sparql` file: it's substituted
+`VALUES ?var { ... }` line (`related_to_file`, `related_to_crate`,
+`decision_search` — see below) without hand-editing the checked-in `.sparql` file: it's substituted
 verbatim into that line's braces in a scratch copy (`mktemp`, cleaned up on
 exit; the file on disk is never touched). Quoting is the caller's
 responsibility — pass the whole `VALUES` content exactly as SPARQL expects
@@ -30,10 +30,12 @@ it:
 ```
 provenance/queries/run.sh related_to_file '"sparql_parser/src/lib.rs"'
 provenance/queries/run.sh related_to_crate crate:sparql_parser
+provenance/queries/run.sh decision_search '"tiberius"'
 ```
 
-(`related_to_file` binds a plain string literal — keep the double quotes;
-`related_to_crate` binds a `crate:`-prefixed resource — no quotes.)
+(`related_to_file` and `decision_search` bind a plain string literal — keep
+the double quotes; `related_to_crate` binds a `crate:`-prefixed resource —
+no quotes.)
 
 ## Queries
 
@@ -64,6 +66,15 @@ provenance/queries/run.sh related_to_crate crate:sparql_parser
   [`docs/plans/RELATED_TO_QUERIES_PLAN.md`](../../docs/plans/RELATED_TO_QUERIES_PLAN.md)
   for why both restrict the join to `bl:PullRequest` even though
   `bl:touchesCrate`'s domain is the broader `bl:WorkItem`.
+- **`decision_search`** *(parameterized)* — "Is there already a settled
+  decision about this?": case-insensitive substring search over the
+  decision log's `bl:decisionText` (`backlog/decisions/*.ttl`,
+  [#844](https://github.com/daghovland/rdf-datalog/issues/844)). Lists
+  superseded matches too, with `?supersededBy` naming the decision that
+  replaced each; unbound means active. Shipped searching for `"sql"`.
+- **`all_active_decisions`** — every decision that no other decision
+  `bl:supersedes`, ordered by number. Cheap to read in full before
+  starting work.
 
 `related_to_file`/`related_to_crate` need `bl:touchesFile`/`bl:touchesCrate`
 facts, which live in `backlog/examples/snapshot.ttl` rather than under
@@ -74,12 +85,18 @@ loader's `bl:touchesFile` support ([#358](https://github.com/daghovland/rdf-data
 so both `related_to_file`'s and `related_to_crate`'s shipped examples now
 return real rows against `run.sh`'s default data.
 
-All six are exercised against every real `../summaries/*.ttl` file (not
+The two decision-log queries need `backlog/decisions/*.ttl`, which `run.sh`
+also always loads, whatever `-D` points at. See
+[`backlog/ontology/MODELING_NOTES.md`](../../backlog/ontology/MODELING_NOTES.md)
+"`bl:Decision`: the decision log (#844)" for the model.
+
+The first six are exercised against every real `../summaries/*.ttl` file (not
 just parsed) by `tests/provenance_queries.rs` at the repo root, which globs
 the directory rather than naming files individually — a new
 `pr-<N>.ttl` an agent writes (see
 [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](../../docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md))
-is picked up automatically, with no test code change.
+is picked up automatically, with no test code change. The two decision
+queries are tested the same way against every `backlog/decisions/*.ttl`.
 
 ## Worked examples
 
