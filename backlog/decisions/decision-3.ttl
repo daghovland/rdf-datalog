@@ -11,6 +11,8 @@
 # adding a new decision that bl:supersedes this one, with the repo owner's
 # approval. See CLAUDE.md step 2b and backlog/ontology/MODELING_NOTES.md.
 # Decided by Dag in chat on 2026-12-20 and recorded in issue #846.
+# decidedAt is approximate: the time the decision was noted, not when Dag
+# said it.
 
 session:dag a prov:Person ;
     rdfs:label "Dag Hovland" .

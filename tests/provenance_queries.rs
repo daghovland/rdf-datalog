@@ -559,11 +559,11 @@ fn decision_file_name_iri_and_number_agree() {
             "{}: decision IRI must match the file name",
             f.display()
         );
-        assert!(
-            display(row, "n").contains(&n.to_string()),
-            "{}: bl:decisionNumber must be {n}, got {}",
-            f.display(),
-            display(row, "n")
+        assert_eq!(
+            display(row, "n"),
+            format!("\"{n}\"^^<http://www.w3.org/2001/XMLSchema#integer>"),
+            "{}: bl:decisionNumber must be {n}",
+            f.display()
         );
     }
 }

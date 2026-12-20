@@ -12,7 +12,8 @@
 # approval. See CLAUDE.md step 2b and backlog/ontology/MODELING_NOTES.md.
 # Decided by Dag in a comment on issue #426
 # (https://github.com/daghovland/rdf-datalog/issues/426#issuecomment-5236253979),
-# which revised that issue's scope; implemented by PR #835.
+# which revised that issue's scope; being implemented in PR #835 (open at
+# time of writing).
 
 session:dag a prov:Person ;
     rdfs:label "Dag Hovland" .

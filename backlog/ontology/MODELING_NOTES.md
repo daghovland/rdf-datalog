@@ -634,6 +634,12 @@ It is `rdfs:subPropertyOf dcterms:description`, following the
 `agp:abstractText`/`dcterms:abstract` precedent above: DCMI gives
 `dcterms:description` no domain and no range, so this entails nothing.
 
+Both DCMI claims here (and for `dcterms:replaces` below) were checked
+against the DCMI terms RDF served at `http://purl.org/dc/terms/`:
+`dcterms:description` and `dcterms:replaces` declare no `rdfs:domain` or
+`rdfs:range`, and neither do their own super-properties
+(`dc:description`, `dcterms:relation`, `dc:relation`).
+
 **`bl:decidedAt`** follows #379's timestamp convention
 (`owl:DatatypeProperty`, `xsd:dateTime`, RFC3339) and is
 `rdfs:subPropertyOf prov:generatedAtTime` (domain `prov:Entity`, already a
