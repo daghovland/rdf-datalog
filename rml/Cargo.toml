@@ -16,6 +16,25 @@ sxd-xpath = "0.4.2"
 log = "0.4"
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 postgres = "0.19"
+# `rustls` (not the `native-tls`/`winauth` defaults) is the TLS backend --
+# see sources/sql.rs's module doc comment for why EncryptionLevel::Required
+# is only real with a TLS feature actually enabled. `tds73` is required for
+# DATETIMEOFFSET/DATETIME2/DATE/TIME support; `chrono` gives the
+# ColumnData<->chrono::DateTime<FixedOffset> conversions used to render
+# DATETIMEOFFSET. See #845.
+tiberius = { version = "0.13", default-features = false, features = [
+    "tds73",
+    "chrono",
+    "rustls",
+] }
+# Bridges tiberius's async API into this crate's sync Iterator surface --
+# see sources/sql.rs's `mssql` module doc comment. Only "rt"/"net"/"time"
+# are needed: one `current_thread` Runtime per scan, driving a TCP
+# connection, never a multi-threaded pool.
+tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures-util = "0.3"
+chrono = "0.4"
 
 [dev-dependencies]
 serde_json = "1"

@@ -189,25 +189,47 @@ fn extract_join_conditions(ds: &Datastore, om_id: GraphElementId) -> Vec<JoinCon
 
 /// Resolve a SQL `LogicalSource`'s `rml:source` string into a `SqlConnection`.
 ///
-/// - `"${VAR}"` (exactly one env-var reference, nothing else) → `Postgres`,
-///   after confirming `VAR` is actually set in the process environment
-///   (`RmlError::MissingEnvVar` if not). Only the variable *name* is stored
-///   in the AST — see `ast::SqlConnection::Postgres`'s doc comment for why.
+/// - `"${VAR}"` (exactly one env-var reference, nothing else) → `Postgres`
+///   by default, or `MsSql` if `sql_version` names the MS SQL Server
+///   dialect (see below) — after confirming `VAR` is actually set in the
+///   process environment (`RmlError::MissingEnvVar` if not). Only the
+///   variable *name* is stored in the AST — see
+///   `ast::SqlConnection::Postgres`/`MsSql`'s doc comments for why.
 /// - Anything that looks like a literal connection string/DSN (a URI scheme
-///   like `postgres://`, or libpq `key=value` credential fields such as
-///   `password=`) → rejected with `RmlError::InsecureSqlSource`, regardless
-///   of whether it would otherwise "work" as a SQLite path. No literal
-///   credential is ever accepted from a mapping file — see
+///   like `postgres://`, or libpq/ADO.NET `key=value` credential fields
+///   such as `password=`) → rejected with `RmlError::InsecureSqlSource`,
+///   regardless of whether it would otherwise "work" as a SQLite path. No
+///   literal credential is ever accepted from a mapping file — see
 ///   `docs/plans/RML_SQL_PLAN.md`'s "Credentials" section.
 /// - Everything else → `Sqlite`, a filesystem path (unchanged from phases
 ///   1–2's behaviour), resolved relative to `base_dir` later by
 ///   `confine_path`.
-fn resolve_sql_connection(source_str: &str) -> Result<SqlConnection, RmlError> {
+///
+/// `sql_version` is the `LogicalSource` node's optional `rml:sqlVersion`
+/// literal (see `extract_logical_source`) — the discriminator between
+/// `Postgres` and `MsSql` when `rml:source` is a bare `"${VAR}"` env-var
+/// reference, since the loader deliberately never inspects the variable's
+/// *value* (only that it's set) to make that choice. Case-insensitively
+/// `"mssql"` or `"sqlserver"` selects `MsSql`; anything else (including
+/// absent, the default) keeps the pre-existing `Postgres` behaviour. See
+/// `ast::SqlConnection::MsSql`'s doc comment and
+/// [#845](https://github.com/daghovland/rdf-datalog/issues/845).
+fn resolve_sql_connection(
+    source_str: &str,
+    sql_version: Option<&str>,
+) -> Result<SqlConnection, RmlError> {
     if let Some(var_name) = env_var_reference(source_str) {
         if std::env::var(var_name).is_err() {
             return Err(RmlError::MissingEnvVar(var_name.to_string()));
         }
-        return Ok(SqlConnection::Postgres(var_name.to_string()));
+        let is_mssql = sql_version.is_some_and(|v| {
+            v.eq_ignore_ascii_case("mssql") || v.eq_ignore_ascii_case("sqlserver")
+        });
+        return Ok(if is_mssql {
+            SqlConnection::MsSql(var_name.to_string())
+        } else {
+            SqlConnection::Postgres(var_name.to_string())
+        });
     }
     if looks_like_connection_string(source_str) {
         return Err(RmlError::InsecureSqlSource {
@@ -230,13 +252,28 @@ fn env_var_reference(s: &str) -> Option<&str> {
 }
 
 /// Heuristic rejection of literal database connection strings/DSNs: a URI
-/// scheme (`postgres://`, `postgresql://`, `mysql://`, ...) or libpq-style
+/// scheme (`postgres://`, `postgresql://`, `mysql://`, ...), libpq-style
 /// `key=value` credential fields (`password=`, or the `host=`/`dbname=`
-/// pair together). Deliberately over-inclusive rather than under-inclusive
-/// — a SQLite path is never going to contain `://` or `password=`, so this
-/// can't reject a legitimate SQLite `rml:source`.
+/// pair together), or ADO.NET-style `Key=Value;...` fields used by MS SQL
+/// Server connection strings (`Server=`/`Data Source=`, `Password=`/`Pwd=`,
+/// `User ID=`). Deliberately over-inclusive rather than under-inclusive —
+/// a SQLite path is never going to contain any of these, so this can't
+/// reject a legitimate SQLite `rml:source`.
+///
+/// Matched case-insensitively: ADO.NET connection strings conventionally
+/// capitalize their keys (`Server=`, `Password=`) unlike libpq's
+/// lowercase-only `key=value` form, and a literal credential pasted with
+/// different casing must not slip past this check by casing alone — see
+/// [#845](https://github.com/daghovland/rdf-datalog/issues/845).
 fn looks_like_connection_string(s: &str) -> bool {
-    s.contains("://") || s.contains("password=") || (s.contains("host=") && s.contains("dbname="))
+    let lower = s.to_ascii_lowercase();
+    lower.contains("://")
+        || lower.contains("password=")
+        || lower.contains("pwd=")
+        || lower.contains("user id=")
+        || lower.contains("server=")
+        || lower.contains("data source=")
+        || (lower.contains("host=") && lower.contains("dbname="))
 }
 
 fn extract_logical_source(
@@ -279,10 +316,11 @@ fn extract_logical_source(
     // A SQL LogicalSource is discriminated by the presence of rml:tableName
     // or rml:sqlQuery — rml:source is then either a path to a SQLite
     // database file, or a "${VAR}" environment-variable reference to a
-    // PostgreSQL DSN (see resolve_sql_connection). See
+    // PostgreSQL or MS SQL Server DSN (see resolve_sql_connection). See
     // docs/plans/RML_SQL_PLAN.md and
     // https://github.com/daghovland/rdf-datalog/issues/26 /
-    // https://github.com/daghovland/rdf-datalog/issues/354.
+    // https://github.com/daghovland/rdf-datalog/issues/354 /
+    // https://github.com/daghovland/rdf-datalog/issues/845.
     // reference_formulation stays Csv either way, since SQL rows are
     // column-keyed exactly like CSV rows.
     let table_name = first_obj(ds, ls_id, &rml("tableName"))
@@ -291,14 +329,20 @@ fn extract_logical_source(
     let sql_query = first_obj(ds, ls_id, &rml("sqlQuery"))
         .and_then(|id| get_literal_string(ds, id))
         .map(|s| s.to_string());
+    // Optional dialect discriminator (see resolve_sql_connection's doc
+    // comment) — only relevant when rml:source is a "${VAR}" env-var
+    // reference; ignored for a plain SQLite file path.
+    let sql_version = first_obj(ds, ls_id, &rml("sqlVersion"))
+        .and_then(|id| get_literal_string(ds, id))
+        .map(|s| s.to_string());
 
     let source = match (table_name, sql_query) {
         (Some(table), _) => LogicalSourceRef::Sql(SqlSourceRef {
-            connection: resolve_sql_connection(source_str)?,
+            connection: resolve_sql_connection(source_str, sql_version.as_deref())?,
             query: SqlQuery::Table(table),
         }),
         (None, Some(query)) => LogicalSourceRef::Sql(SqlSourceRef {
-            connection: resolve_sql_connection(source_str)?,
+            connection: resolve_sql_connection(source_str, sql_version.as_deref())?,
             query: SqlQuery::Query(query),
         }),
         (None, None) => LogicalSourceRef::File(source_str.into()),

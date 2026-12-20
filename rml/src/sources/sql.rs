@@ -38,6 +38,14 @@ impl SqlSource {
     /// `engine.rs::scan_rows`), so this connects to it directly rather than
     /// re-deriving or re-checking the path.
     pub fn rows(&self) -> Box<dyn Iterator<Item = Result<RawRow, RmlError>> + '_> {
+        // `MsSql` streams lazily (see `mssql::MssqlRowIter`'s doc comment)
+        // rather than going through `collect_rows`'s `Vec`-materializing
+        // path the other two backends use — see #845.
+        if let SqlConnection::MsSql(var_name) = &self.connection {
+            let sql = mssql_base_query_sql(&self.query);
+            let row_limit = self.row_limit.unwrap_or(crate::MAX_SOURCE_ROWS);
+            return Box::new(mssql::MssqlRowIter::new(var_name.clone(), sql, row_limit));
+        }
         match self.collect_rows() {
             Ok(rows) => Box::new(rows.into_iter().map(Ok)),
             Err(e) => Box::new(std::iter::once(Err(e))),
@@ -56,6 +64,14 @@ impl SqlSource {
                 let mut client = connect_postgres(var_name)?;
                 run_query_postgres(&mut client, &sql, row_limit)
             }
+            // `rows()` never calls `collect_rows` for `MsSql` — it streams
+            // directly via `mssql::MssqlRowIter` instead, precisely to
+            // avoid materializing the whole resultset into a `Vec` the way
+            // this function does for the other two backends. This arm
+            // exists only so the match stays exhaustive.
+            SqlConnection::MsSql(_) => unreachable!(
+                "SqlSource::rows() dispatches SqlConnection::MsSql directly, bypassing collect_rows"
+            ),
         }
     }
 }
@@ -86,6 +102,16 @@ impl SqlConn {
                 Ok(SqlConn::Sqlite(open_readonly(&path)?))
             }
             SqlConnection::Postgres(var_name) => Ok(SqlConn::Postgres(connect_postgres(var_name)?)),
+            // `translate::choose_join_algorithm` never selects
+            // `JoinAlgorithm::SqlPushdown` for a `MsSql` source (dialect
+            // mismatch with this module's double-quote-identifier/`LIMIT
+            // 0` pushdown helpers — see that function's doc comment), so
+            // this is unreachable in practice. Follow-up to add real
+            // MS SQL Server pushdown support is tracked in
+            // [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+            SqlConnection::MsSql(_) => Err(RmlError::UnsupportedSqlPushdown {
+                backend: "MsSql".to_string(),
+            }),
         }
     }
 
@@ -214,6 +240,23 @@ pub fn open_readonly(db_path: &std::path::Path) -> Result<Connection, RmlError> 
 pub fn base_query_sql(query: &SqlQuery) -> String {
     match query {
         SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_identifier(name)),
+        SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
+    }
+}
+
+/// The base `SELECT` text for a `SqlQuery` against MS SQL Server —
+/// `base_query_sql`'s counterpart, using `quote_mssql_identifier`'s
+/// bracket-quoting for `SqlQuery::Table` rather than `base_query_sql`'s
+/// double-quote `quote_identifier` (SQL Server doesn't accept
+/// double-quoted identifiers under its default `QUOTED_IDENTIFIER`
+/// setting the way SQLite/Postgres do). `SqlQuery::Query` text is trimmed
+/// the same way `base_query_sql` trims it, for the same subquery-wrapping
+/// reason — not relevant yet since MsSql has no pushdown-join wrapping
+/// (see [#850](https://github.com/daghovland/rdf-datalog/issues/850)), but
+/// kept consistent in case that changes.
+fn mssql_base_query_sql(query: &SqlQuery) -> String {
+    match query {
+        SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_mssql_identifier(name)),
         SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
     }
 }
@@ -366,6 +409,447 @@ fn quote_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// Quote a (possibly schema-qualified) MS SQL Server identifier for safe
+/// interpolation, SQL Server's bracket-quoting convention (`[name]`), not
+/// the double-quote convention `quote_identifier` above uses for
+/// SQLite/Postgres. `name` is split on the first unescaped `.` so
+/// `"dbo.MyView"` becomes `[dbo].[MyView]`, not a single bracket-quoted
+/// `[dbo.MyView]` (which SQL Server would try to resolve as one literal
+/// object name rather than a schema-qualified reference) — see
+/// [#845](https://github.com/daghovland/rdf-datalog/issues/845). An
+/// embedded `]` is escaped by doubling it (`]` → `]]`), SQL Server's own
+/// bracket-escaping convention.
+fn quote_mssql_identifier(name: &str) -> String {
+    match name.split_once('.') {
+        Some((schema, rest)) => format!(
+            "[{}].[{}]",
+            schema.replace(']', "]]"),
+            rest.replace(']', "]]")
+        ),
+        None => format!("[{}]", name.replace(']', "]]")),
+    }
+}
+
+/// `tiberius`-backed MS SQL Server connectivity, bridged into this crate's
+/// sync `Iterator`-based `SqlSource::rows()` surface. See
+/// [#845](https://github.com/daghovland/rdf-datalog/issues/845) and
+/// `docs/plans/RML_SQL_PLAN.md`'s "MS SQL Server" section for the
+/// background on why this stays a local bridge rather than an async
+/// refactor of the whole `rml` crate.
+///
+/// ## Streaming, not buffering
+///
+/// `tiberius::QueryStream::into_row_stream()` gives a `Stream<Item =
+/// Result<Row>>` that decodes rows off the wire lazily — but it borrows
+/// `&mut Client` for its lifetime, so one struct can't hold both the
+/// `Client` and its row stream across `block_on` calls (a classic
+/// self-referential-struct shape Rust's borrow checker won't allow). Rather
+/// than work around that with unsafe code or `ouroboros`-style
+/// self-referential types, `MssqlRowIter` (below) spawns a dedicated OS thread
+/// that owns a `current_thread` `tokio::runtime::Runtime`, the `Client`,
+/// and the row stream for its entire lifetime, driving `into_row_stream()`
+/// via `block_on` one row at a time and forwarding each row through a
+/// `std::sync::mpsc::sync_channel` of bound 1. The consuming `Iterator`
+/// side just calls `recv()`.
+///
+/// This keeps the bridge genuinely pull-based and bounded-memory: the
+/// producer thread blocks in `send` until the consumer calls `next()`
+/// again, so at most ~2 rows (one in flight, one buffered in the channel)
+/// are ever materialized regardless of table size — unlike
+/// `QueryStream::into_first_result()`/`into_results()`, which collect the
+/// whole resultset into a `Vec` before returning (the exact convenience-API
+/// trap #845's issue body calls out).
+///
+/// It also sidesteps a correctness hazard noted during this issue's
+/// implementation: `tokio::runtime::Handle::block_on` panics if called on a
+/// thread that's already driving another Tokio runtime (`sparql_endpoint`'s
+/// axum/tokio HTTP handlers, which eventually call into this crate, run on
+/// exactly such a thread). Running the bridge's `block_on` on a thread this
+/// module spawns itself, rather than whatever thread `SqlSource::rows()`
+/// happened to be called from, means that panic can never trigger here no
+/// matter what runtime (if any) the caller is already inside.
+mod mssql {
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+    use futures_util::StreamExt;
+    use tokio::net::TcpStream;
+    use tokio_util::compat::TokioAsyncWriteCompatExt;
+
+    use super::RawRow;
+    use crate::RmlError;
+
+    /// One message sent from the producer thread to the consuming
+    /// [`MssqlRowIter`]. `Done`/`Err` are both terminal — exactly one of
+    /// them is always the last message sent.
+    enum Message {
+        Row(RawRow),
+        Err(RmlError),
+        Done,
+    }
+
+    /// Pull-based MS SQL Server row iterator — see this module's doc
+    /// comment for the producer-thread/bounded-channel shape and why it's
+    /// needed.
+    pub(super) struct MssqlRowIter {
+        receiver: Receiver<Message>,
+        done: bool,
+        // Never read; keeping the `JoinHandle` here just ties the thread's
+        // lifetime to this struct's (dropping it detaches rather than
+        // joins, which is fine — the thread notices the receiver is gone
+        // the next time it tries to `send` and exits on its own).
+        _handle: std::thread::JoinHandle<()>,
+    }
+
+    impl MssqlRowIter {
+        pub(super) fn new(var_name: String, sql: String, row_limit: usize) -> Self {
+            let (tx, rx) = sync_channel::<Message>(1);
+            let handle = std::thread::spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = tx.send(Message::Err(RmlError::from(e)));
+                        return;
+                    }
+                };
+                rt.block_on(run_query(&var_name, &sql, row_limit, &tx));
+            });
+            MssqlRowIter {
+                receiver: rx,
+                done: false,
+                _handle: handle,
+            }
+        }
+    }
+
+    impl Iterator for MssqlRowIter {
+        type Item = Result<RawRow, RmlError>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            if self.done {
+                return None;
+            }
+            match self.receiver.recv() {
+                Ok(Message::Row(row)) => Some(Ok(row)),
+                Ok(Message::Err(e)) => {
+                    self.done = true;
+                    Some(Err(e))
+                }
+                // `Done`, or the producer thread's sender was dropped
+                // without a final message (it panicked, say) — either way
+                // there's nothing more to yield.
+                Ok(Message::Done) | Err(_) => {
+                    self.done = true;
+                    None
+                }
+            }
+        }
+    }
+
+    /// Runs on the producer thread's single-threaded runtime: connects,
+    /// runs `sql`, and streams every row to `tx` as it's decoded, enforcing
+    /// `row_limit` as it goes (since nothing here ever holds the whole
+    /// resultset at once to check its length against the limit the way
+    /// `run_query`/`run_query_postgres` do). Always ends by sending exactly
+    /// one of `Message::Err`/`Message::Done`.
+    async fn run_query(var_name: &str, sql: &str, row_limit: usize, tx: &SyncSender<Message>) {
+        match stream_query(var_name, sql, row_limit, tx).await {
+            Ok(()) => {
+                let _ = tx.send(Message::Done);
+            }
+            Err(e) => {
+                let _ = tx.send(Message::Err(e));
+            }
+        }
+    }
+
+    async fn stream_query(
+        var_name: &str,
+        sql: &str,
+        row_limit: usize,
+        tx: &SyncSender<Message>,
+    ) -> Result<(), RmlError> {
+        // Re-read the env var at connection time, never storing the
+        // resolved connection string anywhere — same convention as
+        // `connect_postgres` above and `ast::SqlConnection::MsSql`'s doc
+        // comment. The loader already validated at mapping-load time that
+        // `var_name` is set; re-checked here rather than trusting nothing
+        // changed between load and execution.
+        let context = format!("${{{var_name}}}");
+        let dsn =
+            std::env::var(var_name).map_err(|_| RmlError::MissingEnvVar(var_name.to_string()))?;
+
+        let mut config = tiberius::Config::from_ado_string(&dsn).map_err(|e| RmlError::MsSql {
+            context: context.clone(),
+            source: e,
+        })?;
+        // Enforce TLS regardless of what the ADO string says, and never
+        // expose a `trust_cert()` escape hatch — see #845's "TLS" section.
+        // `EncryptionLevel::Required` is only real because this crate's
+        // `tiberius` dependency enables the `rustls` feature (see
+        // `Cargo.toml`'s comment); without a TLS backend feature enabled,
+        // `tiberius` would fail to actually negotiate TLS here rather than
+        // silently downgrading, but it's still worth being explicit that
+        // this line is the enforcement point.
+        config.encryption(tiberius::EncryptionLevel::Required);
+
+        let tcp = TcpStream::connect(config.get_addr())
+            .await
+            .map_err(RmlError::from)?;
+        tcp.set_nodelay(true).map_err(RmlError::from)?;
+
+        let mut client = tiberius::Client::connect(config, tcp.compat_write())
+            .await
+            .map_err(|e| RmlError::MsSql {
+                context: context.clone(),
+                source: e,
+            })?;
+
+        let stream = client.query(sql, &[]).await.map_err(|e| RmlError::MsSql {
+            context: context.clone(),
+            source: e,
+        })?;
+
+        let mut row_stream = stream.into_row_stream();
+        let mut count: u64 = 0;
+        while let Some(row_result) = row_stream.next().await {
+            let row = row_result.map_err(|e| RmlError::MsSql {
+                context: context.clone(),
+                source: e,
+            })?;
+            if count >= row_limit as u64 {
+                return Err(RmlError::SourceTooLarge {
+                    limit: row_limit as u64,
+                    actual: count + 1,
+                });
+            }
+            count += 1;
+            let raw = row_to_raw_row(&row);
+            // The receiver side dropped (consumer stopped iterating early,
+            // e.g. hit its own limit upstream) — stop pulling more rows
+            // from the server rather than continuing to decode into a void.
+            if tx.send(Message::Row(raw)).is_err() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    fn row_to_raw_row(row: &tiberius::Row) -> RawRow {
+        let mut raw = RawRow::new();
+        for (col, data) in row.cells() {
+            if let Some(lexical) = mssql_value_to_string(data) {
+                raw.insert(col.name().to_string(), lexical);
+            }
+        }
+        raw
+    }
+
+    /// Render a MS SQL Server value as its string lexical form, or `None`
+    /// for `NULL` — same "no value" convention `sql_value_to_string`
+    /// (SQLite) and `postgres_value_to_string` use.
+    ///
+    /// Exhaustively matched (no `_ =>` catch-all arm): an unhandled variant
+    /// must be an explicit, logged skip, never a silent one — the lesson
+    /// from [#806](https://github.com/daghovland/rdf-datalog/issues/806)'s
+    /// directional-RDF-1.2-literal silent-drop bug, which this crate's own
+    /// `BLOB`/`XML`/legacy-datetime handling below follows deliberately.
+    pub(super) fn mssql_value_to_string(data: &tiberius::ColumnData<'static>) -> Option<String> {
+        use tiberius::ColumnData;
+
+        match data {
+            ColumnData::U8(v) => v.map(|n| n.to_string()),
+            ColumnData::I16(v) => v.map(|n| n.to_string()),
+            ColumnData::I32(v) => v.map(|n| n.to_string()),
+            ColumnData::I64(v) => v.map(|n| n.to_string()),
+            ColumnData::F32(v) => v.map(|n| n.to_string()),
+            ColumnData::F64(v) => v.map(|n| n.to_string()),
+            // BIT -> "true"/"false", matching postgres_value_to_string's
+            // bool branch for cross-backend consistency.
+            ColumnData::Bit(v) => v.map(|b| b.to_string()),
+            // NVARCHAR/NCHAR (and plain VARCHAR/CHAR) all decode to this
+            // one variant, already as a proper Rust `String` -- `tiberius`
+            // UTF-16-decodes the N-prefixed Unicode types internally before
+            // a `ColumnData::String` ever reaches this function, so there's
+            // nothing extra to do for Unicode text here (confirmed by
+            // reading `tiberius`'s own column-decoding source during this
+            // issue's implementation, not assumed).
+            ColumnData::String(v) => v.as_ref().map(|s| s.to_string()),
+            ColumnData::Guid(v) => v.map(|g| g.to_string()),
+            ColumnData::Numeric(v) => v.map(|n| n.to_string()),
+            // DATETIMEOFFSET: rendered as RFC 3339 with the offset
+            // preserved, e.g. "2026-12-20T10:00:00+02:00". `AutoSi` keeps a
+            // variable number of fractional-second digits (SQL Server's
+            // datetimeoffset carries up to 100ns precision); `use_z: false`
+            // always renders the offset explicitly (e.g. "+00:00"), never
+            // collapsing a zero offset to "Z" -- the #806 lesson this doc
+            // comment and `sql_value_to_string`'s BLOB-skip branch both
+            // point at: a reader must not be able to mistake "the offset
+            // happened to be zero" for "the offset was silently dropped".
+            ColumnData::DateTimeOffset(_) => {
+                match <chrono::DateTime<chrono::FixedOffset> as tiberius::FromSql>::from_sql(data) {
+                    Ok(Some(dt)) => Some(dt.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, false)),
+                    Ok(None) => None,
+                    Err(e) => {
+                        log::warn!("MS SQL source: DATETIMEOFFSET conversion failed: {e}");
+                        None
+                    }
+                }
+            }
+            // Legacy DATETIME/SMALLDATETIME and the newer DATE/TIME/
+            // DATETIME2 types have no mapping fixture exercising them yet
+            // -- logged and skipped rather than guessing a lexical form,
+            // same "no silent guess" policy as DATETIMEOFFSET above. Follow-up
+            // tracked alongside #850 if a concrete need for these shows up.
+            ColumnData::DateTime(_) | ColumnData::SmallDateTime(_) => {
+                log::warn!(
+                    "MS SQL source: DATETIME/SMALLDATETIME column value skipped (lexical form not yet implemented, see #845)"
+                );
+                None
+            }
+            ColumnData::Date(_) | ColumnData::Time(_) | ColumnData::DateTime2(_) => {
+                log::warn!(
+                    "MS SQL source: DATE/TIME/DATETIME2 column value skipped (lexical form not yet implemented, see #845)"
+                );
+                None
+            }
+            ColumnData::Binary(_) => {
+                log::warn!(
+                    "MS SQL source: VARBINARY/IMAGE column value skipped (no RML binary term type)"
+                );
+                None
+            }
+            ColumnData::Xml(_) => {
+                log::warn!(
+                    "MS SQL source: XML column value skipped (lexical form not yet implemented, see #845)"
+                );
+                None
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use chrono::TimeZone;
+
+        #[test]
+        fn bit_renders_as_true_false_matching_postgres_convention() {
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::Bit(Some(true))),
+                Some("true".to_string())
+            );
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::Bit(Some(false))),
+                Some("false".to_string())
+            );
+        }
+
+        #[test]
+        fn null_is_omitted_for_every_scalar_kind() {
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::I32(None)),
+                None
+            );
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::String(None)),
+                None
+            );
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::Bit(None)),
+                None
+            );
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::DateTimeOffset(None)),
+                None
+            );
+        }
+
+        #[test]
+        fn nvarchar_text_round_trips_as_a_plain_string() {
+            // tiberius's `ColumnData::String` is used for NVARCHAR/NCHAR
+            // exactly as it is for plain VARCHAR/CHAR -- confirming (per
+            // this function's doc comment) that no extra Unicode handling
+            // is needed: a `ColumnData::String(Some(Cow::Borrowed(..)))`
+            // holding non-ASCII text decodes to the same `String` either
+            // way.
+            let unicode = "caf\u{e9} \u{6771}\u{4eac}"; // "café 東京"
+            let data =
+                tiberius::ColumnData::String(Some(std::borrow::Cow::Owned(unicode.to_string())));
+            assert_eq!(mssql_value_to_string(&data), Some(unicode.to_string()));
+        }
+
+        #[test]
+        fn integer_and_float_kinds_render_their_plain_decimal_form() {
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::I64(Some(42))),
+                Some("42".to_string())
+            );
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::F64(Some(1.5))),
+                Some("1.5".to_string())
+            );
+        }
+
+        #[test]
+        fn binary_is_skipped_like_blob_not_silently_coerced() {
+            assert_eq!(
+                mssql_value_to_string(&tiberius::ColumnData::Binary(Some(
+                    std::borrow::Cow::Owned(vec![1, 2, 3])
+                ))),
+                None
+            );
+        }
+
+        /// `DATETIMEOFFSET` round-trip: build a `ColumnData` the same way
+        /// `tiberius`'s wire decoder would (via the `chrono`-feature
+        /// `IntoSql` impl for `chrono::DateTime<FixedOffset>`, confirmed by
+        /// reading `tiberius::tds::time::chrono`'s source during this
+        /// issue's implementation), then confirm the rendered lexical form
+        /// preserves the non-UTC offset instead of collapsing it.
+        #[test]
+        fn datetimeoffset_renders_rfc3339_preserving_a_non_utc_offset() {
+            use tiberius::IntoSql;
+
+            let offset = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+            let dt = offset
+                .from_local_datetime(
+                    &chrono::NaiveDate::from_ymd_opt(2026, 12, 20)
+                        .unwrap()
+                        .and_hms_opt(10, 0, 0)
+                        .unwrap(),
+                )
+                .unwrap();
+            let data: tiberius::ColumnData<'static> = dt.into_sql();
+
+            assert_eq!(
+                mssql_value_to_string(&data),
+                Some("2026-12-20T10:00:00+02:00".to_string())
+            );
+        }
+
+        #[test]
+        fn datetimeoffset_preserves_a_zero_offset_rather_than_collapsing_to_z() {
+            use tiberius::IntoSql;
+
+            let dt = chrono::Utc
+                .with_ymd_and_hms(2026, 12, 20, 10, 0, 0)
+                .unwrap()
+                .fixed_offset();
+            let data: tiberius::ColumnData<'static> = dt.into_sql();
+
+            // Must render "+00:00", never "Z" -- the #806 silent-offset-drop
+            // lesson this function's doc comment calls out.
+            assert_eq!(
+                mssql_value_to_string(&data),
+                Some("2026-12-20T10:00:00+00:00".to_string())
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,5 +902,21 @@ mod tests {
     #[test]
     fn quote_identifier_doubles_embedded_quotes() {
         assert_eq!(quote_identifier("a\"b"), "\"a\"\"b\"");
+    }
+
+    #[test]
+    fn quote_mssql_identifier_with_no_schema() {
+        assert_eq!(quote_mssql_identifier("MyView"), "[MyView]");
+    }
+
+    #[test]
+    fn quote_mssql_identifier_is_schema_qualified() {
+        assert_eq!(quote_mssql_identifier("dbo.MyView"), "[dbo].[MyView]");
+    }
+
+    #[test]
+    fn quote_mssql_identifier_doubles_embedded_closing_brackets() {
+        assert_eq!(quote_mssql_identifier("a]b"), "[a]]b]");
+        assert_eq!(quote_mssql_identifier("dbo.a]b"), "[dbo].[a]]b]");
     }
 }
