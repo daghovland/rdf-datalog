@@ -124,6 +124,32 @@ SELECT ?s ?p ?o WHERE {
 
 Omit the `GRAPH` clause to query the default graph only.
 
+### Union default graph
+
+Sometimes it's more convenient to query across every named graph without
+having to name them, or wrap every pattern in `GRAPH ?g`. Add
+`FROM <urn:x-arq:UnionGraph>` to a query to make its *default* graph the
+union of every named graph (the real default graph's own triples are
+included too):
+
+```sparql
+SELECT ?s ?p ?o
+FROM <urn:x-arq:UnionGraph>
+WHERE {
+    ?s ?p ?o .
+}
+```
+
+This pseudo-graph IRI is Apache Jena/ARQ's own convention for the same
+feature (`ja:unionDefaultGraph true` is Fuseki's equivalent *dataset-level*
+setting) — reused here verbatim rather than inventing a new one, so it's
+immediately recognizable to anyone coming from Jena/Fuseki. Unlike Fuseki's
+setting, this is a **per-query** opt-in, not a per-dataset one: a query with
+no `FROM <urn:x-arq:UnionGraph>` clause sees only the ordinary default
+graph, exactly as before. `GRAPH ?g` keeps working unchanged alongside it.
+See issue [#834](https://github.com/daghovland/rdf-datalog/issues/834) for
+the per-query vs. per-dataset design rationale.
+
 ---
 
 ## DISTINCT and LIMIT
@@ -188,6 +214,7 @@ SELECT * WHERE { ?s ?p ?o } LIMIT 5
 | Aggregates (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `SAMPLE`, `GROUP_CONCAT`) | ✓ |
 | `CONSTRUCT`, `ASK`, `DESCRIBE` | ✓ |
 | `FROM` / `FROM NAMED` dataset clauses | ✓ |
+| `FROM <urn:x-arq:UnionGraph>` — opt-in per-query union default graph | ✓ |
 | SPARQL Update (`INSERT/DELETE WHERE`, `INSERT/DELETE DATA`, `CLEAR`, `DROP`, …) | ✓ |
 | Scalar builtins (`COALESCE`, `IF`, `CONCAT`, `UCASE`, `LCASE`, `SUBSTR`, date/time, hash…) | ✓ |
 | `SERVICE` federated queries | Not implemented — `SILENT` returns empty, non-`SILENT` errors |

@@ -527,8 +527,9 @@ pub(crate) fn eval_path_pattern(
             // under `Union`, the same (subject, predicate, object) triple
             // can be scanned once per named graph that holds it. See issue
             // #834.
-            let mut seen_triples: Option<HashSet<(GraphElementId, GraphElementId, GraphElementId)>> =
-                matches!(active_graph, ActiveGraph::Union).then(HashSet::new);
+            let mut seen_triples: Option<
+                HashSet<(GraphElementId, GraphElementId, GraphElementId)>,
+            > = matches!(active_graph, ActiveGraph::Union).then(HashSet::new);
 
             let mut results = Vec::new();
             for quad in datastore.quads_matching(g, s, None, o) {
