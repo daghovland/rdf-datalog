@@ -28,9 +28,21 @@ When marking code as incomplete, f.ex. tests that are ignored, dead code that is
 
 **Follow-up work discovered mid-task must always become a real GitHub issue, not just prose.** When a plan doc, PR description, or investigation identifies deferred/out-of-scope work (e.g. "not built in this PR", "left as a follow-up", "a bigger lift than this issue's scope"), file it as an actual issue in the Dagalog project at Status `Todo`, awaiting the user's review (per the rule below), at the point it's identified — do not just mention it in the plan/PR text and leave it there. Prose in a merged PR is easy to lose track of; an issue is trackable and searchable. This applies to every agent, including sub-agents delegated a task — brief them to file the issue themselves (at Status `Todo`) rather than only noting the gap for the orchestrating session to review later.
 
-When creating an issue leave its Status at `Todo` — it needs the user to review it and set Status to `Agent` before any agent may pick it up (see "Implementation workflow" below). When working on it mark it as `In Progress` **as early as possible** — see step 1 of "Implementation workflow" below — use a worktree to create a new branch and note the agent and worktree id in the issue.
+### Issue Status workflow
 
-The GitHub project's own Status field (Todo/Agent/In Progress/Review/Done) is the authoritative "what's being worked on" signal when scanning for work — an issue already `In Progress` (or later) must never be picked up by a second agent even if it looks otherwise idle. Status only ever advances Todo → Agent → In Progress → Review → Done: `Agent` is set by the user to authorize an agent to start (a `ready` label on older issues is ignored; Status alone gates pickup); `Review` is set by the agent once the PR is open and CI is green (ready for review, not yet merged); `Done` means the PR has actually merged (set by the user, not agents) — it is **not** the same event as marking `Review`, and the issue only actually closes on merge via `Closes #N`. Use `scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>` rather than hand-writing the Projects v2 GraphQL each time.
+The Dagalog project's Status field is the single, authoritative signal for who may work on what. Status only advances, in this order:
+
+| Status | Set by | Meaning |
+|---|---|---|
+| `Todo` | whoever files the issue (agents included) | Awaiting Dag's review. No agent may start it — including an issue you filed yourself in this session; tell Dag it's awaiting review. |
+| `Agent` | Dag only | Reviewed; an agent may pick it up. This is the only pickup gate (a `ready` label on older issues is ignored). |
+| `In Progress` | the agent, **immediately** on picking it up — before creating the worktree, and before delegating | Claimed. Never pick up an issue at `In Progress` or later, even if it looks idle or this session doesn't remember claiming it. Setting it late is what lets two agents grab the same issue. |
+| `Review` | the agent, once the PR is open and CI is fully green | Work finished, awaiting Dag's review. Not merged, not closed. |
+| `Done` | Dag only | The PR has merged. The issue closes on merge via `Closes #N`. |
+
+Set it with `bash scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>`. Agents never set `Agent` or `Done`, and **never merge a PR, under any circumstance** — not even with green CI and an independent review of the change. Dag always does the merge after his own look at the diff.
+
+When you start an issue, comment on it with the working branch and worktree name.
 
 The environment the agents and subagents run in is prone to token limitation and rebooots.
 Agents should therefore early in the work create a branch, push that branch to the repo and create a pull request.
@@ -45,9 +57,7 @@ When finished finalize the pull request between that branch and main before remo
 
 All code changes (bug fixes, features) follow this workflow:
 
-1. **Pick an issue** from the [Dagalog backlog](https://github.com/users/daghovland/projects/11) — **only an issue whose Status is `Agent`** (not `Todo`, and not already `In Progress`/`Review`/`Done` — a Status past `Agent` means another agent already claimed it, or it's not been reviewed yet, even if this session doesn't remember doing so). Status `Agent` is set by the user (Dag) after reviewing the issue; it is the "you may start this" gate (a `ready` label on older issues is ignored; Status alone gates pickup). An agent (including Claude when orchestrating other agents) must never start work on an issue whose Status isn't `Agent`, no matter how well-scoped or obviously-correct the issue looks. If you write an issue yourself (e.g. after finding a bug or filing a follow-up), leave its Status at `Todo` and tell the user it's awaiting review — do not set it to `Agent` yourself and do not start work on it in the same session.
-
-   **Mark the issue's Status `In Progress` immediately** — before creating the worktree, definitely before delegating to a sub-agent (`bash scripts/set-issue-status.sh <issue#> "In Progress"`) — and post the working branch name as a comment once you do start. This is the single most important ordering in this whole workflow: doing it late is what lets two agents pick up the same issue.
+1. **Pick an issue** from the [Dagalog backlog](https://github.com/users/daghovland/projects/11) at Status `Agent`, and set it to `In Progress` right away (see [Issue Status workflow](#issue-status-workflow)).
 2. **Create a worktree** for isolation:
    ```bash
    git worktree add .claude/worktrees/<branch-name> -b <branch-name>
@@ -89,14 +99,12 @@ All code changes (bug fixes, features) follow this workflow:
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
    ```
-6. **Commit, push, open a PR** with `Closes #<issue>` in the body (so the merge auto-closes the issue) and the `## Prior provenance checked` section from step 2b (required, not optional — see that step for the exact format). If the PR was opened early as a draft (see above), finalize the body now (replace any placeholder text) and run `gh pr ready <N>` once CI is green — don't just leave stale "not ready" prose in a non-draft PR. **Never merge the PR yourself, under any circumstance** — not even when CI is fully green and you've independently verified the change. This applies to every agent, including Claude reviewing another agent's work. The user (Dag) always does the merge after their own look at the diff; your job ends at "PR open, reviewed, CI green, ready for you." Once CI is fully green, mark the issue's Status `Review` (`bash scripts/set-issue-status.sh <issue#> Review`) — this reflects "the work is finished and awaiting your review," not "the issue is closed" or "merged"; `Done` is reserved for after the PR actually merges (set by the user, not by agents), and the issue only actually closes when you merge.
+6. **Commit, push, open a PR** with `Closes #<issue>` in the body (so the merge auto-closes the issue) and the `## Prior provenance checked` section from step 2b (required, not optional — see that step for the exact format). If the PR was opened early as a draft (see above), finalize the body now (replace any placeholder text) and run `gh pr ready <N>` once CI is green — don't just leave stale "not ready" prose in a non-draft PR. Then set the issue to `Review`. Your job ends there: never merge (see [Issue Status workflow](#issue-status-workflow)).
 6b. **Write a transcript summary** before removing the worktree: one `provenance/summaries/pr-<N>.ttl` file distilling the actual reasoning behind the PR you just finished, per [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md) (issue [#334](https://github.com/daghovland/rdf-datalog/issues/334), part of the agent-provenance epic [#306](https://github.com/daghovland/rdf-datalog/issues/306)). Self-authored — you write your own summary, not a separate reviewing agent. `tests/provenance_queries.rs` picks up any new file under `provenance/summaries/` automatically and SHACL-validates it against `backlog/ontology/agentprov-shapes.ttl`.
 7. **Remove the worktree** once the PR merges (keep it around until then — conflict-resolution or review-feedback commits may still need to land on the branch):
    ```bash
    git worktree remove .claude/worktrees/<branch-name>
    ```
-
-**Disk usage:** all worktrees share one Cargo target dir at `/home/dag/.cargo-shared-target/rdf-datalog` via `CARGO_TARGET_DIR` set in the shell profile (`~/.bashrc` and `~/.profile`), instead of each worktree building its own ~15GB `target/`. This dir is never pruned automatically and grows unbounded (observed 24GB+ after a few parallel feature branches) — run `cargo clean` in it periodically once no worktree is mid-build. Concurrent builds across worktrees serialize on Cargo's own lock file, but incremental artifacts are keyed by crate, not by worktree: two worktrees editing the same crate's public API at the same time (e.g. both touching `sparql_parser::ast::Term`) can transiently see stale/phantom compile errors from each other's fingerprints. This has only produced transient failures so far (final builds came out clean, and CI is authoritative regardless of local state) but is a known hazard — **if a build error doesn't match what's actually in the file, `touch` the files it complains about and rebuild before debugging the "error"** (e.g. `touch sparql_endpoint/src/lib.rs && cargo build -p sparql-endpoint --tests`) — this has resolved every instance of this hazard seen so far. Still remove worktrees promptly once merged (step 7 above): the checkout itself (source files) takes space too, and stale worktrees clutter `git worktree list`.
 
 **Recovering from interrupted sub-agents:** the environment is prone to mid-task interruption (reboots, hitting an API spend limit). A sub-agent that reports "done" or shows green CI is not proof the work is real — check `scripts/worktree-status.sh` first: it lists every worktree, its branch's ahead/behind vs `origin/<branch>`, and any uncommitted changes, so real-but-stranded work (committed locally but never pushed, or written but never committed) is visible in one command instead of manually `cd`-ing into each worktree. A PR with all-green CI can still be trivially green because only a plan/test-only commit ever reached origin — always check `gh pr diff --name-only` against the PR's stated scope, not just `statusCheckRollup`, before trusting it.
 
@@ -104,7 +112,7 @@ All code changes (bug fixes, features) follow this workflow:
 - `scripts/worktree-status.sh` — ahead/behind + dirty-state summary across all worktrees (see above).
 - `scripts/pr-ready-if-green.sh <PR#>...` — for each PR, checks CI is fully green and, if so, marks it ready for review (`gh pr ready`) and posts a short confirmation comment. Never merges.
 - `scripts/new-provenance-summary.sh <PR#> <issue#> [<base-ref>]` — scaffolds a `provenance/summaries/pr-<N>.ttl` file (prefixes, `PullRequest`/`AgentSession` triples, real timestamps from the branch's git log) with a `TODO` placeholder for the actual `summaryText`/`decisionPoint` prose, which must still be written by hand per [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md).
-- `scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>` — sets the Dagalog project's Status field via the Projects v2 GraphQL API (not a label). Agents use this at step 1 (`In Progress`, before delegating) and step 6 (`Review`, once CI is green) of the workflow above; `Todo`/`Agent`/`Done` are set by the user, not agents.
+- `scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>` — sets the Dagalog project's Status field via the Projects v2 GraphQL API (see [Issue Status workflow](#issue-status-workflow) for who sets which value).
 
 There is no exception for "trivial" changes, including documentation-only ones: every change goes through worktree → branch → PR, no direct pushes to `main`.
 
@@ -232,14 +240,47 @@ All graph elements are interned through `GraphElementManager`: store a `GraphEle
 
 ## Integration tests
 
-The test suite is the best reference for what actually works:
+The test suite is the best reference for what actually works. Root-crate integration tests in `tests/` (each crate also has its own `<crate>/tests/`):
 
 | Test file | Coverage |
 |---|---|
+| **Core pipeline** | |
 | `tests/readme_examples.rs` | Every code example in `README.md` |
 | `tests/api_integration.rs` | Turtle parsing, SPARQL SELECT, Datalog reasoning (ported from DagSemTools) |
-| `tests/owl_integration.rs` | OWL ontology loading, OWL-RL reasoning (ported from DagSemTools) |
-| `tests/sparql12_suite.rs` | SPARQL 1.2 spec conformance (§2–§15) |
-| `tests/jsonld_suite.rs` | JSON-LD 1.1 spec examples (§3–§5), serialisation, round-trips |
+| `tests/cli_integration.rs` | The `dagalog` library pipeline (`load_file`, ontology application) end to end |
 | `tests/datalog_integration.rs` | Datalog rule parsing and evaluation |
+| `tests/network_policy.rs` | `NetworkPolicy` (#118) |
+| **OWL** | |
+| `tests/owl_integration.rs` | OWL ontology loading, OWL-RL reasoning (ported from DagSemTools) |
+| `tests/owl_to_rdf_integration.rs` | General OWL 2 → RDF structural mapping, end to end |
+| `tests/manchester_owl_reasoning.rs` | Reasoning over an ontology parsed from Manchester Syntax |
+| `tests/manchester_roundtrip.rs` | Manchester Syntax parse → serialize → parse fidelity |
+| `tests/cross_syntax_roundtrip.rs` | Functional-Style ↔ Manchester ↔ RDF round-trips (#749) |
+| `tests/real_world_ontologies.rs` | Vendored real-world W3C ontologies parse and load |
+| **SPARQL and query planning** | |
+| `tests/sparql12_suite.rs` | SPARQL 1.2 spec conformance (§2–§15) |
+| `tests/w3c_sparql11_suite.rs` | W3C SPARQL 1.1 conformance suite |
+| `tests/semijoin_reorder.rs` | Correctness guard for component reordering / semi-join pushdown across `UNION` (#38) |
+| `tests/join_reorder_benchmark.rs` | Cyclic/star BGP join-reordering benchmark (#507; mostly ignored) |
+| `tests/dblp_correctness.rs` | 105-query DBLP benchmark, correctness smoke test (partly ignored) |
+| `tests/dblp_benchmark.rs` | Same DBLP suite as a performance diagnostic (ignored) |
+| `tests/serve_rules_unification.rs` | Regression for #319 (rules loaded at serve time) |
+| **RDF formats and conformance** | |
+| `tests/jsonld_suite.rs` | JSON-LD 1.1 spec examples (§3–§5), serialisation, round-trips |
+| `tests/w3c_rdf_conformance.rs` | W3C RDF 1.1 parser conformance suites |
+| `tests/w3c_rdf12_conformance.rs` | W3C RDF 1.2 conformance suites (some ignored, #149) |
+| **SHACL and RML** | |
+| `tests/shacl_suite.rs` | SHACL validation |
+| `tests/w3c_shacl_suite.rs` | W3C SHACL 1.0 conformance suite |
+| `tests/rml_integration.rs` | `rml` crate wired into the pipeline |
+| `tests/rml_json_integration.rs` | RML with JSON sources |
+| `tests/rml_xml_integration.rs` | RML with XML sources |
+| **Backlog and provenance (dagalog-on-dagalog)** | |
+| `tests/backlog_ontology.rs` | Backlog vocabulary and SHACL shapes |
+| `tests/backlog_queries.rs` | Backlog SPARQL query library |
+| `tests/agentprov_ontology.rs` | Agent-provenance / transcript-summary vocabulary |
+| `tests/provenance_queries.rs` | Every `provenance/summaries/*.ttl` SHACL-validated; provenance queries |
+| `tests/serve_backlog_provenance.rs` | `scripts/serve-backlog.sh` combines backlog + provenance into one dataset (#356) |
+| `tests/regenerate_production_dataset.rs` | `scripts/regenerate-production-dataset.sh` yields one loadable Turtle file (#565) |
+| **Performance** | |
 | `tests/performance.rs` | Large-ontology smoke tests (ignored by default; require download) |

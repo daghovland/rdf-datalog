@@ -41,3 +41,6 @@ target
 /deploy/authenticated-emails.txt
 target-local/
 .private-target/
+
+# Per-workstation Claude Code notes
+CLAUDE.local.md
