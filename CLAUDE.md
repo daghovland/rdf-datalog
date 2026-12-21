@@ -44,6 +44,12 @@ Set it with `bash scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"
 
 When you start an issue, comment on it with the working branch and worktree name.
 
+### Agent GitHub identity
+
+Agents act on GitHub as the machine account `dagalog-agent` (Write access), not as Dag ([#859](https://github.com/daghovland/rdf-datalog/issues/859)). `gh` calls and `git push` both authenticate with that account's token; Dag's own terminal keeps using his account. Never switch to Dag's credentials to get around a permission error: report it instead.
+
+A ruleset on `main` enforces part of the workflow above: changes need a pull request with one approving review (an account can't approve its own PR), the required CI checks must pass, and force pushes and branch deletion are blocked. The ruleset doesn't stop a Write account from merging once Dag has approved, so the never-merge rule above still applies.
+
 The environment the agents and subagents run in is prone to token limitation and rebooots.
 Agents should therefore early in the work create a branch, push that branch to the repo and create a pull request.
 The initial pull request can have minimal infomration initialy, but the branch should be pushed often, to avoid information loss.
@@ -114,7 +120,7 @@ All code changes (bug fixes, features) follow this workflow:
 - `scripts/new-provenance-summary.sh <PR#> <issue#> [<base-ref>]` — scaffolds a `provenance/summaries/pr-<N>.ttl` file (prefixes, `PullRequest`/`AgentSession` triples, real timestamps from the branch's git log) with a `TODO` placeholder for the actual `summaryText`/`decisionPoint` prose, which must still be written by hand per [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md).
 - `scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>` — sets the Dagalog project's Status field via the Projects v2 GraphQL API (see [Issue Status workflow](#issue-status-workflow) for who sets which value).
 
-There is no exception for "trivial" changes, including documentation-only ones: every change goes through worktree → branch → PR, no direct pushes to `main`.
+There is no exception for "trivial" changes, including documentation-only ones: every change goes through worktree → branch → PR, no direct pushes to `main` (the ruleset rejects them too; see [Agent GitHub identity](#agent-github-identity)).
 
 ## Commands
 
