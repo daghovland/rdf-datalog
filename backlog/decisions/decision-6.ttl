@@ -3,7 +3,6 @@
 @prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
 @prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
-@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
 # Decision log entry (#844). How the log works is itself decided in
@@ -14,9 +13,6 @@
 # PR #855.
 # decidedAt is approximate: the time the decision was noted, not when Dag
 # said it.
-
-<https://orcid.org/0000-0002-3569-8838> a prov:Person ;
-    rdfs:label "Dag Hovland" .
 
 decision:6 a bl:Decision ;
     bl:decisionNumber 6 ;

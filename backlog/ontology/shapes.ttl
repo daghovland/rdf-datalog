@@ -178,7 +178,7 @@ bl:DecisionShape
         sh:minCount 1 ;
         sh:maxCount 1 ;
         sh:nodeKind sh:IRI ;
-        sh:message "Every bl:Decision needs exactly one prov:wasAttributedTo: the prov:Person or prov:SoftwareAgent who decided." ;
+        sh:message "Every bl:Decision needs exactly one prov:wasAttributedTo: the maintainer (bl:Maintainer) or prov:SoftwareAgent who decided." ;
     ] ;
     sh:property [
         sh:path bl:decisionRelatesTo ;
@@ -208,17 +208,17 @@ bl:DecisionShape
         """ ;
     ] .
 
-# The mechanical half of "superseding a decision needs the repo owner": a
-# decision that supersedes another must be attributed to a prov:Person. An
-# agent that records a supersession the repo owner approved in chat
-# attributes it to him and says when/how he approved in the decision text.
-# Checked with sh:class prov:Person on an explicit type triple, which every
-# decision file asserts for the person it names.
-bl:SupersedingDecisionByPersonShape
+# The mechanical half of "superseding a decision needs the maintainer": a
+# decision that supersedes another must be attributed to a bl:Maintainer.
+# An agent that records a supersession the maintainer approved in chat
+# attributes it to the maintainer and says when/how it was approved in the
+# decision's comment. Maintainers are typed in vocabulary.ttl, so validation
+# must load the vocabulary into the data graph alongside the decisions.
+bl:SupersedingDecisionByMaintainerShape
     a sh:NodeShape ;
     sh:targetSubjectsOf bl:supersedes ;
     sh:property [
         sh:path prov:wasAttributedTo ;
-        sh:class prov:Person ;
-        sh:message "A bl:Decision that bl:supersedes another must be prov:wasAttributedTo a prov:Person (the repo owner), not a software agent." ;
+        sh:class bl:Maintainer ;
+        sh:message "A bl:Decision that bl:supersedes another must be prov:wasAttributedTo a bl:Maintainer, not a software agent." ;
     ] .

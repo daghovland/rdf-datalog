@@ -493,7 +493,6 @@ const SUPERSEDED_PAIR_FIXTURE: &str = r#"
 @prefix decision: <https://dagalog.no/id/decision/> .
 @prefix session: <https://dagalog.no/ns/agentprov/session#> .
 
-<https://orcid.org/0000-0002-3569-8838> a prov:Person ; rdfs:label "Dag Hovland" .
 
 decision:9001 a bl:Decision ;
     bl:decisionNumber 9001 ;
@@ -653,7 +652,6 @@ const MALFORMED_PREFIXES: &str = r#"
 @prefix decision: <https://dagalog.no/id/decision/> .
 @prefix session: <https://dagalog.no/ns/agentprov/session#> .
 @prefix ex: <http://example.com/ns#> .
-<https://orcid.org/0000-0002-3569-8838> a prov:Person ; rdfs:label "Dag Hovland" .
 session:bot a prov:SoftwareAgent ; rdfs:label "Some agent" .
 "#;
 
@@ -754,7 +752,8 @@ fn supersedes_non_decision_fails_validation() {
 }
 
 /// Superseding needs Dag: a decision carrying `bl:supersedes` must be
-/// attributed to a `prov:Person`, not a software agent.
+/// attributed to a `bl:Maintainer` (declared in vocabulary.ttl), not a
+/// software agent.
 #[test]
 fn supersession_by_software_agent_fails_validation() {
     assert_malformed(

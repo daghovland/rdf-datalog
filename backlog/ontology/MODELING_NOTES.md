@@ -591,10 +591,15 @@ decision is not a unit of work. It is in both `owl:AllDisjointClasses`
 groups, next to `bl:WorkItem`/`bl:Crate`/etc. Who decided is recorded with
 `prov:wasAttributedTo` (the issue sketched a bespoke `bl:decidedBy`), the
 same property and person/agent convention `agentprov-vocabulary.ttl`
-already uses for summaries: `prov:Person` for Dag, `prov:SoftwareAgent` for
-an agent. Dag is identified by his ORCID IRI,
-`<https://orcid.org/0000-0002-3569-8838>`, a stable identifier that
-resolves to him outside this repo. Agents keep the
+already uses for summaries: a person or a `prov:SoftwareAgent` for an
+agent. The person is the maintainer: `vocabulary.ttl` declares the class
+`bl:Maintainer` (`rdfs:subClassOf prov:Person`) and, once, the individual
+`<https://orcid.org/0000-0002-3569-8838>` (Dag's ORCID IRI, a stable
+identifier that resolves to him outside this repo) with its label. Decision
+files only reference that IRI, so a decision says "the maintainer decided"
+without repeating who that is. Validation therefore loads `vocabulary.ttl`
+into the data graph together with the decisions, as `tests/provenance_queries.rs`
+and `provenance/queries/run.sh` already do. Agents keep the
 `https://dagalog.no/ns/agentprov/session#` namespace that summaries already
 use (`session:claudeSonnet5`). `prov:wasAttributedTo`'s domain is `prov:Entity`,
 so the `rdfs:subClassOf prov:Entity` only states explicitly what using it
@@ -709,8 +714,8 @@ over all of them together.
 
 **What SHACL can and can't enforce.** It catches structural problems: a
 missing or over-long text, a duplicate number, a `bl:supersedes` target
-that is not a decision, and (via `bl:SupersedingDecisionByPersonShape`) a
-supersession attributed to a software agent rather than to a `prov:Person`,
+that is not a decision, and (via `bl:SupersedingDecisionByMaintainerShape`) a
+supersession attributed to a software agent rather than to a `bl:Maintainer`,
 which is the mechanical part of "superseding needs Dag". It can't detect
 that two active decisions contradict each other in meaning ("default to
 SQLite" vs. "default to Postgres"); only reading them can. That rule is

@@ -103,6 +103,18 @@ bl:CurrentSnapshot
     rdfs:label "Current snapshot" ;
     rdfs:comment "The well-known singleton subject that `backlog-regenerate` attaches bl:generatedAt to on every run, overwriting the previous run's value (the checked-in snapshot.ttl only ever reflects the most recent regeneration, not a history). See #380." .
 
+bl:Maintainer
+    a rdfs:Class, owl:Class ;
+    rdfs:subClassOf prov:Person ;
+    rdfs:label "Maintainer" ;
+    rdfs:comment "A person who maintains this repository and owns its decisions: the only kind of agent that may approve a bl:Decision superseding another (bl:SupersedingDecisionByMaintainerShape). Maintainers are declared once, here, identified by their ORCID IRI, so decision files only reference the IRI." .
+
+# The repository's maintainer. Decision files attribute decisions to this
+# IRI with prov:wasAttributedTo and don't repeat its type or label.
+<https://orcid.org/0000-0002-3569-8838>
+    a bl:Maintainer ;
+    rdfs:label "Dag Hovland" .
+
 bl:Decision
     a rdfs:Class, owl:Class ;
     rdfs:subClassOf prov:Entity ;
@@ -290,7 +302,7 @@ bl:supersedes
     rdfs:domain bl:Decision ;
     rdfs:range bl:Decision ;
     rdfs:label "supersedes" ;
-    rdfs:comment "The only way to change a decision: a new bl:Decision supersedes the old one, and the old file is never edited. A decision that is the object of some bl:supersedes is superseded; otherwise it is active. Superseding needs the repo owner's approval, so bl:SupersedingDecisionByPersonShape requires a superseding decision to be prov:wasAttributedTo a prov:Person. rdfs:subPropertyOf dcterms:replaces, which has no rdfs:domain or rdfs:range." .
+    rdfs:comment "The only way to change a decision: a new bl:Decision supersedes the old one, and the old file is never edited. A decision that is the object of some bl:supersedes is superseded; otherwise it is active. Superseding needs the maintainer's approval, so bl:SupersedingDecisionByMaintainerShape requires a superseding decision to be prov:wasAttributedTo a bl:Maintainer. rdfs:subPropertyOf dcterms:replaces, which has no rdfs:domain or rdfs:range." .
 
 # ── Disjointness ─────────────────────────────────────────────────────────────
 #
