@@ -408,7 +408,7 @@ fn malformed_summary_fails_shacl_validation() {
 // ── Decision log (#844) ─────────────────────────────────────────────────────
 //
 // `backlog/decisions/decision-<N>.ttl` holds one numbered, one-sentence
-// `bl:Decision` per file (see docs/plans/DECISION_LOG_844_PLAN.md and
+// `bl:Decision` per file (see issue #844 and
 // backlog/ontology/MODELING_NOTES.md "`bl:Decision`: the decision log
 // (#844)"). Unlike `provenance/summaries/`, the decision corpus is
 // SHACL-validated as ONE merged graph, not per file: `bl:supersedes` points

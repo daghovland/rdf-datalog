@@ -580,8 +580,7 @@ the agent-provenance epic
 [#306](https://github.com/daghovland/rdf-datalog/issues/306)) adds a short,
 append-only log of numbered one-sentence decisions under
 `backlog/decisions/decision-<N>.ttl`, for agents to search before starting
-work. Plan:
-[`docs/plans/DECISION_LOG_844_PLAN.md`](../../docs/plans/DECISION_LOG_844_PLAN.md).
+work.
 The issue's first sketch suggested reusing several existing terms. Checked
 against this vocabulary, most of those reuses turned out to carry RDFS
 domain entailments that would be wrong for a decision, so the vocabulary
@@ -724,7 +723,7 @@ starting, and to ask Dag before changing settled ground.
 `SELECT ?x WHERE { ?x a bl:WorkItem }` returns only the referenced GitHub
 issue/PR IRIs (the range of `bl:decisionRelatesTo`, as intended) and no
 decision; `?x a owl:Nothing` returns nothing; `?x a prov:Entity` returns
-all eight decisions; nothing panics. The control case: a scratch copy of
+all nine decisions; nothing panics. The control case: a scratch copy of
 a decision file using `bl:number` instead of `bl:decisionNumber` derives
 `decision:N a bl:WorkItem` and, through the disjointness axioms,
 `decision:N a owl:Nothing`. That is the concrete failure the separate

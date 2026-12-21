@@ -10,6 +10,7 @@
 # decisions 1-3; see also CLAUDE.md step 2b and
 # backlog/ontology/MODELING_NOTES.md.
 # Decided by Dag in chat on 2026-12-20 and recorded in issue #847.
+# Decision 6 (integration-test style) was split out of this one.
 # decidedAt is approximate: the time the decision was noted, not when Dag
 # said it.
 
@@ -18,7 +19,7 @@
 
 decision:5 a bl:Decision ;
     bl:decisionNumber 5 ;
-    bl:decisionText "The MS SQL Server integration test runs in CI against an Azure SQL Edge (mcr.microsoft.com/azure-sql-edge) Docker service container, and integration tests in general should be few, high-level, and read like a specification." ;
+    bl:decisionText "The MS SQL Server integration test runs in CI against an Azure SQL Edge (mcr.microsoft.com/azure-sql-edge) Docker service container." ;
     bl:decidedAt "2026-12-20T20:42:37Z"^^xsd:dateTime ;
     prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
     bl:decisionRelatesTo ghissues:847 .
