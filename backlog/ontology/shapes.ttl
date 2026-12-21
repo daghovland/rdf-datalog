@@ -160,6 +160,13 @@ bl:DecisionShape
         sh:message "Every bl:Decision needs exactly one bl:decisionText of 10-300 characters: one sentence, a log entry, not a design doc." ;
     ] ;
     sh:property [
+        sh:path bl:decisionRationale ;
+        sh:maxCount 1 ;
+        sh:minLength 10 ;
+        sh:maxLength 500 ;
+        sh:message "A bl:Decision has at most one bl:decisionRationale, of 10-500 characters: a short background, not a design doc." ;
+    ] ;
+    sh:property [
         sh:path bl:decidedAt ;
         sh:minCount 1 ;
         sh:maxCount 1 ;

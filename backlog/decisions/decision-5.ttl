@@ -4,21 +4,21 @@
 @prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix session: <https://dagalog.no/ns/agentprov/session#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-# Decision log entry (#844). Never edit a committed decision: change it by
-# adding a new decision that bl:supersedes this one, with the repo owner's
-# approval. See CLAUDE.md step 2b and backlog/ontology/MODELING_NOTES.md.
-# Made by the agent that wrote PR #842 (fixing issue #838); the PR was
-# reviewed and merged by Dag on 2026-12-17.
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also CLAUDE.md step 2b and
+# backlog/ontology/MODELING_NOTES.md.
+# Decided by Dag in chat on 2026-12-20 and recorded in issue #847.
+# decidedAt is approximate: the time the decision was noted, not when Dag
+# said it.
 
-session:claudeSonnet5 a prov:SoftwareAgent ;
-    rdfs:label "Claude Sonnet 5" .
+<https://orcid.org/0000-0002-3569-8838> a prov:Person ;
+    rdfs:label "Dag Hovland" .
 
 decision:5 a bl:Decision ;
     bl:decisionNumber 5 ;
-    bl:decisionText "The Caddyfile Validate CI job pulls caddy:2-alpine from the AWS ECR Public Gallery mirror (public.ecr.aws/docker/library) instead of Docker Hub, to avoid Docker Hub's anonymous-pull rate limit on shared GitHub runners." ;
-    bl:decidedAt "2026-12-16T21:22:52Z"^^xsd:dateTime ;
-    prov:wasAttributedTo session:claudeSonnet5 ;
-    bl:decisionRelatesTo ghissues:838, ghpull:842 .
+    bl:decisionText "The MS SQL Server integration test runs in CI against an Azure SQL Edge (mcr.microsoft.com/azure-sql-edge) Docker service container, and integration tests in general should be few, high-level, and read like a specification." ;
+    bl:decidedAt "2026-12-20T20:42:37Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    bl:decisionRelatesTo ghissues:847 .

@@ -1,25 +1,23 @@
 @prefix bl: <https://dagalog.no/ns/backlog#> .
 @prefix decision: <https://dagalog.no/id/decision/> .
 @prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
-@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix session: <https://dagalog.no/ns/agentprov/session#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
-# Decision log entry (#844). Never edit a committed decision: change it by
-# adding a new decision that bl:supersedes this one, with the repo owner's
-# approval. See CLAUDE.md step 2b and backlog/ontology/MODELING_NOTES.md.
-# Decided by Dag in chat on 2026-12-20 and recorded in issue #846.
-# decidedAt is approximate: the time the decision was noted, not when Dag
-# said it.
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also CLAUDE.md step 2b and
+# backlog/ontology/MODELING_NOTES.md.
+# Decided by Dag when filing issue #844; decidedAt is the issue's creation
+# time. Split into decisions 1-3 at Dag's request in review of PR #855.
 
-session:dag a prov:Person ;
+<https://orcid.org/0000-0002-3569-8838> a prov:Person ;
     rdfs:label "Dag Hovland" .
 
 decision:3 a bl:Decision ;
     bl:decisionNumber 3 ;
-    bl:decisionText "Azure AD authentication for the MS SQL Server source uses Workload Identity Federation (secretless federated credentials via azure_identity's WorkloadIdentityCredential), not client-secret service-principal auth." ;
-    bl:decidedAt "2026-12-20T20:47:45Z"^^xsd:dateTime ;
-    prov:wasAttributedTo session:dag ;
-    bl:decisionRelatesTo ghissues:846 .
+    bl:decisionText "Only the repository owner, Dag Hovland, may approve a decision that supersedes another, and an agent must not add one that contradicts an active decision without asking him." ;
+    bl:decisionRationale "Agents must not silently overturn rulings; changing a settled decision is the owner's call." ;
+    bl:decidedAt "2026-12-19T22:52:55Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    bl:decisionRelatesTo ghissues:844 .

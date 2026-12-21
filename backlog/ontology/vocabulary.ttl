@@ -262,6 +262,13 @@ bl:decisionText
     rdfs:label "decision text" ;
     rdfs:comment "The decision itself, as one sentence (at most 300 characters, see bl:DecisionShape). Minted rather than reusing agp:summaryText: that property holds distilled reasoning and has a 30-4000 character range, while this holds a short ruling, and reusing it would make the bl: vocabulary depend on agp: for the first time. rdfs:subPropertyOf dcterms:description, which has no rdfs:domain or rdfs:range, so the link entails nothing beyond what is asserted here." .
 
+bl:decisionRationale
+    a owl:DatatypeProperty ;
+    rdfs:domain bl:Decision ;
+    rdfs:range xsd:string ;
+    rdfs:label "decision rationale" ;
+    rdfs:comment "Optional short background or reasoning behind a bl:Decision (at most 500 characters, see bl:DecisionShape). Kept out of bl:decisionText so the decision itself stays one plain ruling: searches match on the text, and an agent reads the rationale after finding the decision." .
+
 bl:decidedAt
     a owl:DatatypeProperty ;
     rdfs:subPropertyOf prov:generatedAtTime ;

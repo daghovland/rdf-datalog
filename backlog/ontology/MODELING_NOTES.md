@@ -593,13 +593,28 @@ groups, next to `bl:WorkItem`/`bl:Crate`/etc. Who decided is recorded with
 `prov:wasAttributedTo` (the issue sketched a bespoke `bl:decidedBy`), the
 same property and person/agent convention `agentprov-vocabulary.ttl`
 already uses for summaries: `prov:Person` for Dag, `prov:SoftwareAgent` for
-an agent, both under the `https://dagalog.no/ns/agentprov/session#`
-namespace that summaries already use for agents (`session:dag`,
-`session:claudeSonnet5`). `prov:wasAttributedTo`'s domain is `prov:Entity`,
+an agent. Dag is identified by his ORCID IRI,
+`<https://orcid.org/0000-0002-3569-8838>`, a stable identifier that
+resolves to him outside this repo. Agents keep the
+`https://dagalog.no/ns/agentprov/session#` namespace that summaries already
+use (`session:claudeSonnet5`). `prov:wasAttributedTo`'s domain is `prov:Entity`,
 so the `rdfs:subClassOf prov:Entity` only states explicitly what using it
 entails anyway. A decision recorded during an agent session can add
 `prov:wasGeneratedBy` to that `agp:AgentSession`; the seed decisions don't,
 because none of them has a summarised session.
+
+**Rationale is a separate, optional property.** `bl:decisionText` holds
+only the ruling. Any short background or reasoning goes in
+`bl:decisionRationale` (at most 500 characters). Search queries match on the
+text. An agent reads the rationale once it has found a decision, so the
+reasoning doesn't add noise to keyword matches. Both queries return
+`?rationale`, unbound when there is none.
+
+**The log's own rules are decisions 1-3.** Keeping a log, never editing a
+committed decision, and needing Dag's approval to supersede one are recorded
+as decisions in the log itself, not only as comments in each file. That
+makes them searchable like any other ruling, and they can be superseded the
+same way.
 
 **Not the same as `agp:Decision`.** `agp:Decision` is one fork in the
 reasoning *inside* a single `agp:TranscriptSummary`, with rejected
@@ -709,10 +724,10 @@ starting, and to ask Dag before changing settled ground.
 `SELECT ?x WHERE { ?x a bl:WorkItem }` returns only the referenced GitHub
 issue/PR IRIs (the range of `bl:decisionRelatesTo`, as intended) and no
 decision; `?x a owl:Nothing` returns nothing; `?x a prov:Entity` returns
-all five decisions; nothing panics. The control case: a scratch copy of
-`decision-1.ttl` using `bl:number` instead of `bl:decisionNumber` derives
-`decision:1 a bl:WorkItem` and, through the disjointness axioms,
-`decision:1 a owl:Nothing`. That is the concrete failure the separate
+all eight decisions; nothing panics. The control case: a scratch copy of
+a decision file using `bl:number` instead of `bl:decisionNumber` derives
+`decision:N a bl:WorkItem` and, through the disjointness axioms,
+`decision:N a owl:Nothing`. That is the concrete failure the separate
 property avoids.
 
 ## What's still open (deliberately, past this issue's scope)

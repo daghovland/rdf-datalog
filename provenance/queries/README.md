@@ -76,6 +76,9 @@ no quotes.)
   `bl:supersedes`, ordered by number. Cheap to read in full before
   starting work.
 
+Both decision queries also return `?rationale`: the decision's optional
+`bl:decisionRationale`, its short background. It is unbound when a decision has none.
+
 `related_to_file`/`related_to_crate` need `bl:touchesFile`/`bl:touchesCrate`
 facts, which live in `backlog/examples/snapshot.ttl` rather than under
 `provenance/summaries/` — `run.sh` loads that file by default alongside the

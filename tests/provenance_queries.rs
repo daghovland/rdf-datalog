@@ -493,19 +493,19 @@ const SUPERSEDED_PAIR_FIXTURE: &str = r#"
 @prefix decision: <https://dagalog.no/id/decision/> .
 @prefix session: <https://dagalog.no/ns/agentprov/session#> .
 
-session:dag a prov:Person ; rdfs:label "Dag Hovland" .
+<https://orcid.org/0000-0002-3569-8838> a prov:Person ; rdfs:label "Dag Hovland" .
 
 decision:9001 a bl:Decision ;
     bl:decisionNumber 9001 ;
     bl:decisionText "Zebrafish fixtures use the old widget format." ;
     bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-    prov:wasAttributedTo session:dag .
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> .
 
 decision:9002 a bl:Decision ;
     bl:decisionNumber 9002 ;
     bl:decisionText "Zebrafish fixtures use the new widget format, replacing decision 9001." ;
     bl:decidedAt "2026-02-01T00:00:00Z"^^xsd:dateTime ;
-    prov:wasAttributedTo session:dag ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
     bl:supersedes decision:9001 .
 "#;
 
@@ -579,8 +579,8 @@ fn decision_search_finds_seeded_decision_case_insensitively() {
         result
             .rows
             .iter()
-            .any(|r| display(r, "decision") == format!("<{DECISION_IRI_PREFIX}1>")),
-        "expected decision 1 (rml stays sync, bridges tiberius) for keyword TIBERIUS, got: {:?}",
+            .any(|r| display(r, "decision") == format!("<{DECISION_IRI_PREFIX}4>")),
+        "expected decision 4 (rml stays sync, bridges tiberius) for keyword TIBERIUS, got: {:?}",
         result
             .rows
             .iter()
@@ -653,7 +653,7 @@ const MALFORMED_PREFIXES: &str = r#"
 @prefix decision: <https://dagalog.no/id/decision/> .
 @prefix session: <https://dagalog.no/ns/agentprov/session#> .
 @prefix ex: <http://example.com/ns#> .
-session:dag a prov:Person ; rdfs:label "Dag Hovland" .
+<https://orcid.org/0000-0002-3569-8838> a prov:Person ; rdfs:label "Dag Hovland" .
 session:bot a prov:SoftwareAgent ; rdfs:label "Some agent" .
 "#;
 
@@ -683,7 +683,7 @@ fn decision_missing_text_fails_validation() {
         r#"decision:9101 a bl:Decision ;
             bl:decisionNumber 9101 ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo session:dag ."#,
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#,
         "https://dagalog.no/id/decision/9101",
         "bl:decisionText",
     );
@@ -698,10 +698,28 @@ fn decision_text_too_long_fails_validation() {
             bl:decisionNumber 9102 ;
             bl:decisionText "{long_text}" ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo session:dag ."#
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#
         ),
         "https://dagalog.no/id/decision/9102",
         "bl:decisionText",
+    );
+}
+
+/// The rationale is optional but short: background, not a design doc.
+#[test]
+fn decision_rationale_too_long_fails_validation() {
+    let long_rationale = "a".repeat(501);
+    assert_malformed(
+        &format!(
+            r#"decision:9106 a bl:Decision ;
+            bl:decisionNumber 9106 ;
+            bl:decisionText "A decision with an overly long rationale." ;
+            bl:decisionRationale "{long_rationale}" ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#
+        ),
+        "https://dagalog.no/id/decision/9106",
+        "bl:decisionRationale",
     );
 }
 
@@ -714,7 +732,7 @@ fn duplicate_decision_number_fails_validation() {
             bl:decisionNumber 1 ;
             bl:decisionText "A decision that accidentally reuses number 1." ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo session:dag ."#,
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#,
         "https://dagalog.no/id/decision/9103",
         "unique",
     );
@@ -728,7 +746,7 @@ fn supersedes_non_decision_fails_validation() {
             bl:decisionNumber 9104 ;
             bl:decisionText "A decision superseding something that is not a decision." ;
             bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
-            prov:wasAttributedTo session:dag ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
             bl:supersedes ex:notADecision ."#,
         "https://dagalog.no/id/decision/9104",
         "must point at another bl:Decision",
