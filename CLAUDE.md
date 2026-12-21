@@ -26,27 +26,30 @@ Reference the current working branch of the repository in the issue when working
 
 When marking code as incomplete, f.ex. tests that are ignored, dead code that is allowed, or comments with todo's, always link to one or more issues or epics that will fix it
 
-**Follow-up work discovered mid-task must always become a real GitHub issue, not just prose.** When a plan doc, PR description, or investigation identifies deferred/out-of-scope work (e.g. "not built in this PR", "left as a follow-up", "a bigger lift than this issue's scope"), file it as an actual issue in the Dagalog project at Status `Todo`, awaiting the user's review (per the rule below), at the point it's identified — do not just mention it in the plan/PR text and leave it there. Prose in a merged PR is easy to lose track of; an issue is trackable and searchable. This applies to every agent, including sub-agents delegated a task — brief them to file the issue themselves (at Status `Todo`) rather than only noting the gap for the orchestrating session to review later.
+**Follow-up work discovered mid-task must always become a real GitHub issue, not just prose.** When a plan doc, PR description, or investigation identifies deferred/out-of-scope work (e.g. "not built in this PR", "left as a follow-up", "a bigger lift than this issue's scope"), file it as an actual issue in the Dagalog project at Status `Todo`, unassigned, awaiting the user's review (per the rule below), at the point it's identified — do not just mention it in the plan/PR text and leave it there. Prose in a merged PR is easy to lose track of; an issue is trackable and searchable. This applies to every agent, including sub-agents delegated a task — brief them to file the issue themselves (at Status `Todo`) rather than only noting the gap for the orchestrating session to review later.
 
 ### Issue Status workflow
 
-The Dagalog project's Status field is the single, authoritative signal for who may work on what. Status only advances, in this order:
+**Pickup gate: an agent may start an issue only when it is assigned to `dagalog-agent`.** Only Dag assigns issues. Agents never assign themselves, or anyone else, and never start an unassigned issue: not even one they filed themselves in the same session, however well-scoped it looks. A `ready` label on older issues is ignored.
+
+The Dagalog project's Status field tracks progress. Status only advances, in this order:
 
 | Status | Set by | Meaning |
 |---|---|---|
-| `Todo` | whoever files the issue (agents included) | Awaiting Dag's review. No agent may start it — including an issue you filed yourself in this session; tell Dag it's awaiting review. |
-| `Agent` | Dag only | Reviewed; an agent may pick it up. This is the only pickup gate (a `ready` label on older issues is ignored). |
-| `In Progress` | the agent, **immediately** on picking it up — before creating the worktree, and before delegating | Claimed. Never pick up an issue at `In Progress` or later, even if it looks idle or this session doesn't remember claiming it. Setting it late is what lets two agents grab the same issue. |
+| `Todo` | whoever files the issue (agents included) | Not started. When you file an issue, leave it at `Todo` and unassigned, and tell Dag it's awaiting his review. |
+| `In Progress` | the agent, **immediately** on picking it up — before creating the worktree, and before delegating | Claimed. Never pick up an issue at `In Progress` or later, even if it's assigned to `dagalog-agent`, looks idle, or this session doesn't remember claiming it. Setting it late is what lets two agents grab the same issue. |
 | `Review` | the agent, once the PR is open and CI is fully green | Work finished, awaiting Dag's review. Not merged, not closed. |
 | `Done` | Dag only | The PR has merged. The issue closes on merge via `Closes #N`. |
 
-Set it with `bash scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>`. Agents never set `Agent` or `Done`, and **never merge a PR, under any circumstance** — not even with green CI and an independent review of the change. Dag always does the merge after his own look at the diff.
+So the issues an agent may pick up are those assigned to `dagalog-agent` at Status `Todo`. The old `Agent` Status option is being removed in [#860](https://github.com/daghovland/rdf-datalog/issues/860). Until then, an assigned issue at `Agent` counts the same as one at `Todo`, and an unassigned issue at `Agent` may not be picked up.
+
+Set Status with `bash scripts/set-issue-status.sh <issue#> <Todo|"In Progress"|Review|Done>`. Agents never set `Done`, and **never merge a PR, under any circumstance** — not even with green CI and an independent review of the change. Dag always does the merge after his own look at the diff.
 
 When you start an issue, comment on it with the working branch and worktree name.
 
 ### Agent GitHub identity
 
-Agents act on GitHub as the machine account `dagalog-agent` (Write access), not as Dag ([#859](https://github.com/daghovland/rdf-datalog/issues/859)). `gh` calls and `git push` both authenticate with that account's token; Dag's own terminal keeps using his account. Never switch to Dag's credentials to get around a permission error: report it instead.
+Agents act on GitHub as the machine account `dagalog-agent` (Write access), not as Dag ([#859](https://github.com/daghovland/rdf-datalog/issues/859)). `gh` calls and `git push` both authenticate with that account's token; Dag's own terminal keeps using his account. Never switch to Dag's credentials to get around a permission error: report it instead. The token has no `read:org` scope, so `gh project ...` subcommands fail with "unknown owner type". To add an issue to the project, use the GraphQL `addProjectV2ItemById` mutation instead.
 
 A ruleset on `main` enforces part of the workflow above: changes need a pull request with one approving review (an account can't approve its own PR), the required CI checks must pass, and force pushes and branch deletion are blocked. The ruleset doesn't stop a Write account from merging once Dag has approved, so the never-merge rule above still applies.
 
@@ -63,7 +66,7 @@ When finished finalize the pull request between that branch and main before remo
 
 All code changes (bug fixes, features) follow this workflow:
 
-1. **Pick an issue** from the [Dagalog backlog](https://github.com/users/daghovland/projects/11) at Status `Agent`, and set it to `In Progress` right away (see [Issue Status workflow](#issue-status-workflow)).
+1. **Pick an issue** assigned to `dagalog-agent` and not yet `In Progress` (`gh issue list --assignee dagalog-agent`, then check its Status on the [Dagalog backlog](https://github.com/users/daghovland/projects/11)), and set it to `In Progress` right away (see [Issue Status workflow](#issue-status-workflow)).
 2. **Create a worktree** for isolation:
    ```bash
    git worktree add .claude/worktrees/<branch-name> -b <branch-name>
@@ -118,7 +121,7 @@ All code changes (bug fixes, features) follow this workflow:
 - `scripts/worktree-status.sh` — ahead/behind + dirty-state summary across all worktrees (see above).
 - `scripts/pr-ready-if-green.sh <PR#>...` — for each PR, checks CI is fully green and, if so, marks it ready for review (`gh pr ready`) and posts a short confirmation comment. Never merges.
 - `scripts/new-provenance-summary.sh <PR#> <issue#> [<base-ref>]` — scaffolds a `provenance/summaries/pr-<N>.ttl` file (prefixes, `PullRequest`/`AgentSession` triples, real timestamps from the branch's git log) with a `TODO` placeholder for the actual `summaryText`/`decisionPoint` prose, which must still be written by hand per [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md).
-- `scripts/set-issue-status.sh <issue#> <Todo|Agent|"In Progress"|Review|Done>` — sets the Dagalog project's Status field via the Projects v2 GraphQL API (see [Issue Status workflow](#issue-status-workflow) for who sets which value).
+- `scripts/set-issue-status.sh <issue#> <Todo|"In Progress"|Review|Done>` — sets the Dagalog project's Status field via the Projects v2 GraphQL API (see [Issue Status workflow](#issue-status-workflow) for who sets which value).
 
 There is no exception for "trivial" changes, including documentation-only ones: every change goes through worktree → branch → PR, no direct pushes to `main` (the ruleset rejects them too; see [Agent GitHub identity](#agent-github-identity)).
 
