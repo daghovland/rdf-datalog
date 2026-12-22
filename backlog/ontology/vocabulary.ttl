@@ -1,5 +1,7 @@
 @prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
@@ -9,7 +11,9 @@
 # MODELING_NOTES.md (this directory) for the reasoning behind every
 # decision recorded here. Grounded against the fixtures in
 # ../examples/ — every class/property below is exercised by at least
-# one triple there.
+# one triple there, except the decision-log terms (bl:Decision and its
+# properties, #844), which are grounded against the real entries in
+# ../decisions/ instead.
 
 <https://dagalog.no/ns/backlog>
     a owl:Ontology ;
@@ -98,6 +102,24 @@ bl:CurrentSnapshot
     a bl:Snapshot ;
     rdfs:label "Current snapshot" ;
     rdfs:comment "The well-known singleton subject that `backlog-regenerate` attaches bl:generatedAt to on every run, overwriting the previous run's value (the checked-in snapshot.ttl only ever reflects the most recent regeneration, not a history). See #380." .
+
+bl:Maintainer
+    a rdfs:Class, owl:Class ;
+    rdfs:subClassOf prov:Person ;
+    rdfs:label "Maintainer" ;
+    rdfs:comment "A person who maintains this repository and owns its decisions: the only kind of agent that may approve a bl:Decision superseding another (bl:SupersedingDecisionByMaintainerShape). Maintainers are declared once, here, identified by their ORCID IRI, so decision files only reference the IRI." .
+
+# The repository's maintainer. Decision files attribute decisions to this
+# IRI with prov:wasAttributedTo and don't repeat its type or label.
+<https://orcid.org/0000-0002-3569-8838>
+    a bl:Maintainer ;
+    rdfs:label "Dag Hovland" .
+
+bl:Decision
+    a rdfs:Class, owl:Class ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:label "Decision" ;
+    rdfs:comment "One numbered, one-sentence entry in this repo's decision log (backlog/decisions/decision-<N>.ttl, #844): a settled ruling that agents search before starting work. Deliberately NOT a bl:WorkItem (a decision is not a unit of work) and listed in both disjointness groups below. Not the same thing as agp:Decision, which is one fork in the reasoning inside a single agp:TranscriptSummary: a bl:Decision stands on its own, is repo-wide, and stays in force until another bl:Decision bl:supersedes it. Whether a decision is active is derived (nothing supersedes it), never stored. Who decided is prov:wasAttributedTo (a prov:Person or prov:SoftwareAgent), hence the prov:Entity superclass. Subjects are https://dagalog.no/id/decision/<N>. See MODELING_NOTES.md \"bl:Decision: the decision log (#844)\"." .
 
 # ── Properties: Issue/PullRequest ────────────────────────────────────────────
 
@@ -228,6 +250,60 @@ bl:partOfProject
     rdfs:label "part of project" ;
     rdfs:comment "Links a workspace crate to the enclosing doap:Project. See MODELING_NOTES.md \"DOAP vs. bespoke bl:Crate\" for why the repository as a whole reuses real DOAP terms while individual crates use the bespoke bl:Crate class." .
 
+# ── Properties: decision log (#844) ─────────────────────────────────────────
+#
+# Every property here has domain bl:Decision only. None of the existing
+# bl:WorkItem-domained properties (bl:number, bl:createdAt) or the
+# bl:PullRequest-domained bl:relatesToIssue is reused on a decision: under
+# RDFS their domain would entail that every decision is a bl:WorkItem (or a
+# bl:PullRequest), which contradicts the disjointness axioms below. See
+# MODELING_NOTES.md "bl:Decision: the decision log (#844)".
+
+bl:decisionNumber
+    a owl:DatatypeProperty ;
+    rdfs:domain bl:Decision ;
+    rdfs:range xsd:integer ;
+    rdfs:label "decision number" ;
+    rdfs:comment "Sequential, human-assigned number of a bl:Decision (next = current max + 1). Also the last segment of the decision's IRI and of its file name. A separate property from bl:number (whose domain is bl:WorkItem) so that decision numbers and GitHub issue/PR numbers stay in separate number spaces. Uniqueness is checked by a sh:sparql constraint in shapes.ttl." .
+
+bl:decisionText
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf dcterms:description ;
+    rdfs:domain bl:Decision ;
+    rdfs:range xsd:string ;
+    rdfs:label "decision text" ;
+    rdfs:comment "The decision itself, as one sentence (at most 300 characters, see bl:DecisionShape). Minted rather than reusing agp:summaryText: that property holds distilled reasoning and has a 30-4000 character range, while this holds a short ruling, and reusing it would make the bl: vocabulary depend on agp: for the first time. rdfs:subPropertyOf dcterms:description, which has no rdfs:domain or rdfs:range, so the link entails nothing beyond what is asserted here." .
+
+bl:decisionRationale
+    a owl:DatatypeProperty ;
+    rdfs:domain bl:Decision ;
+    rdfs:range xsd:string ;
+    rdfs:label "decision rationale" ;
+    rdfs:comment "Optional short background or reasoning behind a bl:Decision (at most 500 characters, see bl:DecisionShape). Kept out of bl:decisionText so the decision itself stays one plain ruling: searches match on the text, and an agent reads the rationale after finding the decision." .
+
+bl:decidedAt
+    a owl:DatatypeProperty ;
+    rdfs:subPropertyOf prov:generatedAtTime ;
+    rdfs:domain bl:Decision ;
+    rdfs:range xsd:dateTime ;
+    rdfs:label "decided at" ;
+    rdfs:comment "When the decision was made (RFC3339 xsd:dateTime, same convention as bl:createdAt, #379). rdfs:subPropertyOf prov:generatedAtTime, whose domain prov:Entity is already a superclass of bl:Decision." .
+
+bl:decisionRelatesTo
+    a owl:ObjectProperty ;
+    rdfs:domain bl:Decision ;
+    rdfs:range bl:WorkItem ;
+    rdfs:label "decision relates to" ;
+    rdfs:comment "Optional, repeatable link from a decision to the issue(s)/PR(s) it came from or applies to, by their real GitHub IRI, so a decision can be found from the issue/PR side as well as by text search. Not bl:relatesToIssue, whose domain is bl:PullRequest. Decision files reference the IRI only and do not type it, since a typed stub would have to satisfy every bl:Issue/bl:PullRequest shape." .
+
+bl:supersedes
+    a owl:ObjectProperty ;
+    rdfs:subPropertyOf dcterms:replaces ;
+    rdfs:domain bl:Decision ;
+    rdfs:range bl:Decision ;
+    rdfs:label "supersedes" ;
+    rdfs:comment "The only way to change a decision: a new bl:Decision supersedes the old one, and the old file is never edited. A decision that is the object of some bl:supersedes is superseded; otherwise it is active. Superseding needs the maintainer's approval, so bl:SupersedingDecisionByMaintainerShape requires a superseding decision to be prov:wasAttributedTo a bl:Maintainer. rdfs:subPropertyOf dcterms:replaces, which has no rdfs:domain or rdfs:range." .
+
 # ── Disjointness ─────────────────────────────────────────────────────────────
 #
 # See MODELING_NOTES.md "Disjointness axioms" for the reasoning, including
@@ -241,8 +317,10 @@ bl:partOfProject
 # automatically via subsumption -- a reasoner running full OWL-RL over this
 # data would derive bl:Issue and bl:PullRequest are each disjoint from
 # bl:Crate/bl:IssueState/bl:Label/doap:Project without a separate assertion.
+# bl:Decision (#844) is in both groups: a decision is never a work item,
+# crate, state, label, workflow status or project.
 [] a owl:AllDisjointClasses ;
-    owl:members ( bl:WorkItem bl:Crate bl:IssueState bl:Label <http://usefulinc.com/ns/doap#Project> ) .
+    owl:members ( bl:WorkItem bl:Crate bl:IssueState bl:Label bl:Decision <http://usefulinc.com/ns/doap#Project> ) .
 
 # Group 2: the same top-level classes, with bl:WorkflowStatus substituted
 # for bl:Label -- entails bl:WorkflowStatus disjoint from bl:WorkItem/Crate/
@@ -250,7 +328,7 @@ bl:partOfProject
 # mutually disjoint. Neither group ever lists bl:Label and bl:WorkflowStatus
 # together, so no disjointness between THEM is entailed.
 [] a owl:AllDisjointClasses ;
-    owl:members ( bl:WorkItem bl:Crate bl:IssueState bl:WorkflowStatus <http://usefulinc.com/ns/doap#Project> ) .
+    owl:members ( bl:WorkItem bl:Crate bl:IssueState bl:WorkflowStatus bl:Decision <http://usefulinc.com/ns/doap#Project> ) .
 
 # Sibling subclasses of bl:WorkItem: an issue is never a pull request and
 # vice versa (see bl:Issue/bl:PullRequest's comments and MODELING_NOTES.md

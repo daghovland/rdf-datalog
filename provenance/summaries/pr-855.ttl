@@ -1,0 +1,41 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:855 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "backlog: numbered decision log as RDF (bl:Decision) (#844)" ;
+    bl:number 855 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:844 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr855 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:844 ;
+    prov:startedAtTime "2026-12-20T21:49:03Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-20T22:02:26Z"^^xsd:dateTime .
+
+session:pr855Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #844 asked for a decision log: numbered one-sentence decisions stored as RDF so agents can search them before starting work, changed only by a superseding decision that Dag approves. The issue's sketch reused several existing bl: terms (bl:number, bl:relatesToIssue, a new bl:summaryText); reading vocabulary.ttl showed most of those carry RDFS domains (bl:WorkItem, bl:PullRequest) that would make every decision a work item or a PR, and with bl:Decision added to the disjointness groups, an inconsistency. That was confirmed through the reasoner: a control decision using bl:number was derived to be a bl:WorkItem and owl:Nothing, while the shipped bl:decisionNumber version derives neither. So the decision terms are all new properties with domain bl:Decision, linked to standard vocabulary where that entails nothing (dcterms:description, dcterms:replaces, prov:generatedAtTime), and who decided reuses prov:wasAttributedTo with the prov:Person/prov:SoftwareAgent convention agp: already has. The shacl crate supports sh:sparql, so number uniqueness is a SHACL-AF constraint rather than only a Rust check. The corpus is validated merged rather than per file, unlike provenance summaries, because supersession and uniqueness cross files. Tests and implementation were written in two quick passes rather than strictly one test at a time. Seeded five real decisions (three Dag made in chat on 2026-12-20, the #426 reject-by-default ruling, the agent-made #842 ECR-mirror choice). Follow-up #856 filed for serving the decisions in the production dataset. In review, Dag asked for three changes: the log's own rules (keep a log, never edit a decision, only he approves superseding) became decisions 1-3 instead of file comments, renumbering the seeds to 4-8 (4-9 after Dag also had the CI-container and integration-test-style rulings split into decisions 5 and 6); reasoning moved out of the decision text into an optional bl:decisionRationale, so searches match the ruling and agents read the reason afterwards; and he is identified by his ORCID IRI instead of session:dag, declared once in vocabulary.ttl as a bl:Maintainer (a new prov:Person subclass) so decision files only reference the IRI and superseding is checked against bl:Maintainer." ;
+    agp:abstractText "Decision log as bl:Decision RDF: domain-safe properties, sh:sparql number uniqueness, optional rationale, log rules as decisions 1-3." ;
+    agp:reasoningFor ghpull:855 ;
+    prov:wasGeneratedBy session:pr855 ;
+    prov:wasAttributedTo session:claudeOpus55 ;
+    agp:decisionPoint session:pr855Decision1, session:pr855Decision2 .
+
+session:pr855Decision1 a agp:Decision ;
+    agp:summaryText "Minted bl:decisionText (rdfs:subPropertyOf dcterms:description) for the decision sentence instead of reusing agp:summaryText. agp:summaryText has no domain, so reuse would have been entailment-safe, but it means distilled reasoning with 30-4000 character bounds, while a decision is a ruling capped at 300, and reusing it would make bl: depend on agp: for the first time." ;
+    agp:alternative "Reuse agp:summaryText, as it is already shared by agp:TranscriptSummary and agp:Decision. Rejected for the meaning, bounds and dependency-direction reasons above." ;
+    agp:alternative "Mint bl:summaryText as the issue suggested. Rejected: a near-duplicate name of agp:summaryText with a different meaning invites confusion in queries." .
+
+session:pr855Decision2 a agp:Decision ;
+    agp:summaryText "Used a separate bl:decisionNumber rather than reusing bl:number, whose rdfs:domain is bl:WorkItem: reuse would entail every decision is a work item, contradicting the disjointness axioms bl:Decision was added to, and would mix decision numbers into the GitHub issue/PR number space." ;
+    agp:alternative "Widen bl:number's domain to owl:unionOf (bl:WorkItem bl:Decision). Rejected for the same untested-union-axiom (#298) caution that kept agp:summaryText domain-free." ;
+    agp:alternative "Drop bl:number's domain. Rejected: changes a shipped term every loader and query relies on, for no benefit over a new property." .

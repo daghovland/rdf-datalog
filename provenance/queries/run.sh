@@ -8,8 +8,8 @@
 # --data-dir/-D to point at a different set of .ttl files.
 #
 # The optional second positional argument re-parameterizes a query that has
-# a `VALUES ?var { ... }` line (currently related_to_file.sparql and
-# related_to_crate.sparql -- see #353) without hand-editing the .sparql
+# a `VALUES ?var { ... }` line (currently related_to_file.sparql,
+# related_to_crate.sparql -- see #353 -- and decision_search.sparql, #844) without hand-editing the .sparql
 # file: it's substituted verbatim into that line's braces in a scratch copy
 # (outside the repo, via mktemp; the checked-in file is never touched), so
 # quoting is the caller's responsibility -- pass the whole VALUES content
@@ -21,6 +21,8 @@
 #   provenance/queries/run.sh all_decision_points
 #   provenance/queries/run.sh related_to_file '"sparql_parser/src/lib.rs"'
 #   provenance/queries/run.sh related_to_crate crate:sparql_parser
+#   provenance/queries/run.sh decision_search '"tiberius"'
+#   provenance/queries/run.sh all_active_decisions
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,6 +82,13 @@ DATA_ARGS=(
   # reference bl:PullRequest facts beyond the IRI itself.
   --data "$REPO_ROOT/backlog/examples/snapshot.ttl"
 )
+# The decision log (#844) lives under backlog/decisions/, not provenance/,
+# so like the snapshot it is always loaded, whatever -D points at --
+# decision_search/all_active_decisions need it, and the other queries only
+# match agp:/bl:PullRequest patterns it never uses.
+for f in "$REPO_ROOT"/backlog/decisions/*.ttl; do
+  [ -e "$f" ] && DATA_ARGS+=(--data "$f")
+done
 for f in "$DATA_DIR"/*.ttl; do
   DATA_ARGS+=(--data "$f")
 done

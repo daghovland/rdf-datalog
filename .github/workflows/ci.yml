@@ -111,7 +111,8 @@ jobs:
   # ── Provenance/backlog SHACL validation ─────────────────────────────────────
   # Dedicated job so a shape violation shows up as its own named status check
   # instead of being buried inside the generic "Unit & Integration Tests" job.
-  # Covers `provenance/summaries/*.ttl` against `backlog/ontology/agentprov-shapes.ttl`
+  # Covers `provenance/summaries/*.ttl` and the decision log `backlog/decisions/*.ttl` (#844)
+  # against `backlog/ontology/agentprov-shapes.ttl`/`shapes.ttl`
   # (tests/provenance_queries.rs and tests/agentprov_ontology.rs) and the backlog
   # example snapshot against `backlog/ontology/shapes.ttl` (tests/backlog_ontology.rs).
   provenance-shacl:

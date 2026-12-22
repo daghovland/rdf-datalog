@@ -404,3 +404,376 @@ fn malformed_summary_fails_shacl_validation() {
         "a summary missing agp:reasoningFor with a too-short agp:summaryText must fail validation"
     );
 }
+
+// ── Decision log (#844) ─────────────────────────────────────────────────────
+//
+// `backlog/decisions/decision-<N>.ttl` holds one numbered, one-sentence
+// `bl:Decision` per file (see issue #844 and
+// backlog/ontology/MODELING_NOTES.md "`bl:Decision`: the decision log
+// (#844)"). Unlike `provenance/summaries/`, the decision corpus is
+// SHACL-validated as ONE merged graph, not per file: `bl:supersedes` points
+// from one decision file into another, and `bl:decisionNumber` uniqueness is
+// by definition a cross-file property, so neither can be checked one file
+// at a time.
+
+const DECISION_IRI_PREFIX: &str = "https://dagalog.no/id/decision/";
+
+/// Every `backlog/decisions/*.ttl` file, discovered by globbing (same
+/// reasoning as `all_summary_files`: a new decision file is picked up with
+/// no test change).
+fn all_decision_files() -> Vec<PathBuf> {
+    let dir = repo_path("backlog/decisions");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{} should be readable: {e}", dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "ttl"))
+        .collect();
+    files.sort();
+    assert!(
+        !files.is_empty(),
+        "expected at least one backlog/decisions/*.ttl file"
+    );
+    files
+}
+
+/// The bl:/agp: vocabularies plus every real decision file, merged.
+fn load_all_decisions() -> Datastore {
+    let mut paths = vec![repo_path(BL_VOCAB), repo_path(AGP_VOCAB)];
+    paths.extend(all_decision_files());
+    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    load(&refs)
+}
+
+/// The real decision corpus plus an inline Turtle fixture on top.
+fn load_all_decisions_with(extra_turtle: &str) -> Datastore {
+    let mut ds = load_all_decisions();
+    turtle::parse_turtle(&mut ds, extra_turtle.as_bytes())
+        .expect("inline decision fixture should parse as Turtle");
+    ds
+}
+
+fn validate_decisions(data: &Datastore) -> shacl::ValidationReport {
+    let shapes = load(&[&repo_path(BL_SHAPES), &repo_path(AGP_SHAPES)]);
+    shacl::validate(data, &shapes).expect("validation must not error")
+}
+
+/// Rewrite the `VALUES ?<var> { ... }` line of a query, the same
+/// substitution `provenance/queries/run.sh` performs for its optional second
+/// argument -- so a test exercises the shipped query text with a different
+/// parameter, without a second copy of the query.
+fn with_values(query: &str, replacement: &str) -> String {
+    let mut replaced = false;
+    let out: Vec<String> = query
+        .lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if !replaced && trimmed.starts_with("VALUES ?") && trimmed.contains('{') {
+                replaced = true;
+                let indent = &line[..line.len() - trimmed.len()];
+                let head = &trimmed[..=trimmed.find('{').unwrap()];
+                format!("{indent}{head} {replacement} }}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    assert!(replaced, "query has no VALUES line to substitute");
+    out.join("\n")
+}
+
+/// A superseded/superseding pair, numbered far above the real log so it can
+/// never collide with a real decision. Inline, never under
+/// `backlog/decisions/`: the real log must not contain fake supersessions.
+const SUPERSEDED_PAIR_FIXTURE: &str = r#"
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+
+decision:9001 a bl:Decision ;
+    bl:decisionNumber 9001 ;
+    bl:decisionText "Zebrafish fixtures use the old widget format." ;
+    bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> .
+
+decision:9002 a bl:Decision ;
+    bl:decisionNumber 9002 ;
+    bl:decisionText "Zebrafish fixtures use the new widget format, replacing decision 9001." ;
+    bl:decidedAt "2026-02-01T00:00:00Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    bl:supersedes decision:9001 .
+"#;
+
+/// Every `backlog/decisions/*.ttl` file must parse cleanly on its own.
+#[test]
+fn all_decision_files_parse() {
+    for f in all_decision_files() {
+        load(&[&repo_path(BL_VOCAB), &repo_path(AGP_VOCAB), &f]);
+    }
+}
+
+/// The merged decision corpus must conform to the bl:/agp: shapes -- the
+/// guard that makes a malformed new decision fail CI.
+#[test]
+fn decision_corpus_conforms_to_shapes() {
+    let report = validate_decisions(&load_all_decisions());
+    assert!(
+        report.conforms,
+        "backlog/decisions/*.ttl must conform to bl:/agp: shapes, got violations: {:#?}",
+        report.results
+    );
+}
+
+/// `decision-<N>.ttl` must hold exactly one `bl:Decision`, whose IRI is
+/// `https://dagalog.no/id/decision/<N>` and whose `bl:decisionNumber` is
+/// `<N>` -- so file name, IRI and number can never drift apart.
+#[test]
+fn decision_file_name_iri_and_number_agree() {
+    let query = r#"
+        PREFIX bl: <https://dagalog.no/ns/backlog#>
+        SELECT ?d ?n WHERE { ?d a bl:Decision ; bl:decisionNumber ?n . }
+    "#;
+    for f in all_decision_files() {
+        let stem = f.file_stem().unwrap().to_string_lossy().to_string();
+        let n: u64 = stem
+            .strip_prefix("decision-")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| panic!("{} must be named decision-<N>.ttl", f.display()));
+        let ds = load(&[&repo_path(BL_VOCAB), &f]);
+        let result = run_sparql_query(&ds, query).unwrap();
+        assert_eq!(
+            result.rows.len(),
+            1,
+            "{} must contain exactly one bl:Decision with a bl:decisionNumber",
+            f.display()
+        );
+        let row = &result.rows[0];
+        assert_eq!(
+            display(row, "d"),
+            format!("<{DECISION_IRI_PREFIX}{n}>"),
+            "{}: decision IRI must match the file name",
+            f.display()
+        );
+        assert_eq!(
+            display(row, "n"),
+            format!("\"{n}\"^^<http://www.w3.org/2001/XMLSchema#integer>"),
+            "{}: bl:decisionNumber must be {n}",
+            f.display()
+        );
+    }
+}
+
+/// `decision_search` matches case-insensitively: an upper-case keyword finds
+/// a seeded decision whose text has it in lower case.
+#[test]
+fn decision_search_finds_seeded_decision_case_insensitively() {
+    let ds = load_all_decisions();
+    let query = with_values(&query_file("decision_search"), r#""TIBERIUS""#);
+    let result = run_sparql_query(&ds, &query).unwrap();
+    assert!(
+        result
+            .rows
+            .iter()
+            .any(|r| display(r, "decision") == format!("<{DECISION_IRI_PREFIX}4>")),
+        "expected decision 4 (rml stays sync, bridges tiberius) for keyword TIBERIUS, got: {:?}",
+        result
+            .rows
+            .iter()
+            .map(|r| display(r, "text"))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// `decision_search` reports which decision superseded a match.
+#[test]
+fn decision_search_reports_superseding_decision() {
+    let ds = load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE);
+    let query = with_values(&query_file("decision_search"), r#""zebrafish""#);
+    let result = run_sparql_query(&ds, &query).unwrap();
+    let old = result
+        .rows
+        .iter()
+        .find(|r| display(r, "decision") == format!("<{DECISION_IRI_PREFIX}9001>"))
+        .expect("decision 9001 should match keyword zebrafish");
+    assert_eq!(
+        display(old, "supersededBy"),
+        format!("<{DECISION_IRI_PREFIX}9002>")
+    );
+    let new = result
+        .rows
+        .iter()
+        .find(|r| display(r, "decision") == format!("<{DECISION_IRI_PREFIX}9002>"))
+        .expect("decision 9002 should match keyword zebrafish");
+    assert_eq!(display(new, "supersededBy"), "(unbound)");
+}
+
+/// `all_active_decisions` leaves out a superseded decision but keeps the one
+/// that superseded it, and keeps the real (never-superseded) seed decisions.
+#[test]
+fn all_active_decisions_excludes_superseded() {
+    let ds = load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE);
+    let result = run_sparql_query(&ds, &query_file("all_active_decisions")).unwrap();
+    let decisions: Vec<String> = result.rows.iter().map(|r| display(r, "decision")).collect();
+    assert!(
+        !decisions.contains(&format!("<{DECISION_IRI_PREFIX}9001>")),
+        "superseded decision 9001 must not be listed as active, got: {decisions:?}"
+    );
+    assert!(
+        decisions.contains(&format!("<{DECISION_IRI_PREFIX}9002>")),
+        "superseding decision 9002 must be listed as active, got: {decisions:?}"
+    );
+    assert!(
+        decisions.contains(&format!("<{DECISION_IRI_PREFIX}1>")),
+        "real seed decision 1 must be listed as active, got: {decisions:?}"
+    );
+}
+
+/// The superseded-pair fixture is itself valid, so the malformed cases below
+/// fail for their own reason and not because the baseline is broken.
+#[test]
+fn superseded_pair_fixture_conforms() {
+    let report = validate_decisions(&load_all_decisions_with(SUPERSEDED_PAIR_FIXTURE));
+    assert!(
+        report.conforms,
+        "the superseded-pair fixture must conform, got: {:#?}",
+        report.results
+    );
+}
+
+const MALFORMED_PREFIXES: &str = r#"
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+@prefix ex: <http://example.com/ns#> .
+session:bot a prov:SoftwareAgent ; rdfs:label "Some agent" .
+"#;
+
+/// Validate the real corpus plus one malformed decision, and assert it fails
+/// with at least one result on `focus` whose message contains `needle`.
+fn assert_malformed(decision_turtle: &str, focus: &str, needle: &str) {
+    let fixture = format!("{MALFORMED_PREFIXES}\n{decision_turtle}");
+    let report = validate_decisions(&load_all_decisions_with(&fixture));
+    assert!(
+        !report.conforms,
+        "malformed decision {focus} must fail validation"
+    );
+    assert!(
+        report
+            .results
+            .iter()
+            .any(|r| r.focus_node.as_deref() == Some(focus)
+                && r.message.as_deref().is_some_and(|m| m.contains(needle))),
+        "expected a violation on {focus} mentioning {needle:?}, got: {:#?}",
+        report.results
+    );
+}
+
+#[test]
+fn decision_missing_text_fails_validation() {
+    assert_malformed(
+        r#"decision:9101 a bl:Decision ;
+            bl:decisionNumber 9101 ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#,
+        "https://dagalog.no/id/decision/9101",
+        "bl:decisionText",
+    );
+}
+
+#[test]
+fn decision_text_too_long_fails_validation() {
+    let long_text = "a".repeat(301);
+    assert_malformed(
+        &format!(
+            r#"decision:9102 a bl:Decision ;
+            bl:decisionNumber 9102 ;
+            bl:decisionText "{long_text}" ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#
+        ),
+        "https://dagalog.no/id/decision/9102",
+        "bl:decisionText",
+    );
+}
+
+/// The rationale is optional but short: background, not a design doc.
+#[test]
+fn decision_rationale_too_long_fails_validation() {
+    let long_rationale = "a".repeat(501);
+    assert_malformed(
+        &format!(
+            r#"decision:9106 a bl:Decision ;
+            bl:decisionNumber 9106 ;
+            bl:decisionText "A decision with an overly long rationale." ;
+            bl:decisionRationale "{long_rationale}" ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#
+        ),
+        "https://dagalog.no/id/decision/9106",
+        "bl:decisionRationale",
+    );
+}
+
+/// A second decision reusing a real decision's number (1) under a different
+/// IRI is caught by the `sh:sparql` uniqueness constraint.
+#[test]
+fn duplicate_decision_number_fails_validation() {
+    assert_malformed(
+        r#"decision:9103 a bl:Decision ;
+            bl:decisionNumber 1 ;
+            bl:decisionText "A decision that accidentally reuses number 1." ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ."#,
+        "https://dagalog.no/id/decision/9103",
+        "unique",
+    );
+}
+
+#[test]
+fn supersedes_non_decision_fails_validation() {
+    assert_malformed(
+        r#"ex:notADecision a bl:Label ; rdfs:label "not a decision" .
+        decision:9104 a bl:Decision ;
+            bl:decisionNumber 9104 ;
+            bl:decisionText "A decision superseding something that is not a decision." ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+            bl:supersedes ex:notADecision ."#,
+        "https://dagalog.no/id/decision/9104",
+        "must point at another bl:Decision",
+    );
+}
+
+/// Superseding needs Dag: a decision carrying `bl:supersedes` must be
+/// attributed to a `bl:Maintainer` (declared in vocabulary.ttl), not a
+/// software agent.
+#[test]
+fn supersession_by_software_agent_fails_validation() {
+    assert_malformed(
+        r#"decision:9105 a bl:Decision ;
+            bl:decisionNumber 9105 ;
+            bl:decisionText "An agent superseding decision 1 on its own." ;
+            bl:decidedAt "2026-01-01T00:00:00Z"^^xsd:dateTime ;
+            prov:wasAttributedTo session:bot ;
+            bl:supersedes decision:1 ."#,
+        "https://dagalog.no/id/decision/9105",
+        "not a software agent",
+    );
+}
+
+/// Both decision-log queries run without error against the real corpus.
+#[test]
+fn decision_queries_run_without_error() {
+    let ds = load_all_decisions();
+    for name in ["decision_search", "all_active_decisions"] {
+        run_sparql_query(&ds, &query_file(name))
+            .unwrap_or_else(|e| panic!("queries/{name}.sparql must run without error: {e}"));
+    }
+}

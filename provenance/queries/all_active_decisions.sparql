@@ -1,0 +1,16 @@
+# "What is currently decided?" -- every bl:Decision in the decision log
+# (#844: backlog/decisions/*.ttl) that no other decision bl:supersedes,
+# ordered by number. Cheap to skim in full before starting work; use
+# decision_search.sparql to search by keyword instead. Not parameterized.
+
+PREFIX bl: <https://dagalog.no/ns/backlog#>
+
+SELECT ?number ?decision ?text ?rationale ?decidedAt WHERE {
+  ?decision a bl:Decision ;
+    bl:decisionNumber ?number ;
+    bl:decisionText ?text ;
+    bl:decidedAt ?decidedAt .
+  OPTIONAL { ?decision bl:decisionRationale ?rationale }
+  FILTER NOT EXISTS { ?newer bl:supersedes ?decision }
+}
+ORDER BY ?number

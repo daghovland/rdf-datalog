@@ -1,0 +1,22 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also CLAUDE.md step 2b and
+# backlog/ontology/MODELING_NOTES.md.
+# Decided by Dag in chat on 2026-12-20 while discussing issue #847, and
+# recorded there. Split out of decision 5 at his request in review of
+# PR #855.
+# decidedAt is approximate: the time the decision was noted, not when Dag
+# said it.
+
+decision:6 a bl:Decision ;
+    bl:decisionNumber 6 ;
+    bl:decisionText "Integration tests should be few, high-level, and read like a specification, rather than many narrow tests." ;
+    bl:decidedAt "2026-12-20T20:42:37Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    bl:decisionRelatesTo ghissues:847 .
