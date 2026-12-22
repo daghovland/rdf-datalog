@@ -58,6 +58,39 @@ pub enum SqlConnection {
     /// not, and rejects literal connection strings/credentials outright —
     /// see `docs/plans/RML_SQL_PLAN.md`'s "Credentials" section.
     Postgres(String),
+    /// `rml:source` was an env-var reference (`"${VAR}"`) whose value is a
+    /// SQL Server/Azure SQL ADO.NET-style connection string (SQL
+    /// authentication). Holds only the environment variable **name**, never
+    /// the resolved connection string -- same convention as
+    /// `SqlConnection::Postgres` above (re-read from the process
+    /// environment at connection time by
+    /// `sources::sql::mssql::connect_and_stream`, never stored in the
+    /// AST/plan or surfaced in a `Debug` dump or error message). The loader
+    /// (`loader.rs::resolve_sql_connection`) validates at mapping-load time
+    /// that the variable is set and rejects literal connection
+    /// strings/credentials outright, same as `Postgres`.
+    ///
+    /// A bare `"${VAR}"` resolves to `Postgres` by default (unchanged,
+    /// backward-compatible behaviour); an explicit `rml:sqlVersion "mssql"`
+    /// sibling property on the `LogicalSource` node selects this variant
+    /// instead -- see `docs/plans/RML_SQL_PLAN.md`'s "MS SQL Server"
+    /// section. This keeps the discriminator independent of the env var's
+    /// *value* (which the loader deliberately never inspects beyond
+    /// existence), so it also extends cleanly to
+    /// [#846](https://github.com/daghovland/rdf-datalog/issues/846)'s
+    /// future federated-credential variant below, which has no connection
+    /// string at all and so couldn't be sniffed from a DSN shape either.
+    ///
+    /// See [#845](https://github.com/daghovland/rdf-datalog/issues/845).
+    /// Kept a plain, flat variant (not nested inside a backend-plus-auth-mode
+    /// enum) deliberately: [#846](https://github.com/daghovland/rdf-datalog/issues/846)
+    /// adds Azure AD Workload Identity Federation as a second way to
+    /// connect to this same MS SQL Server backend, via a future
+    /// `MsSqlWorkloadIdentity { server_env: String, database_env: String }`
+    /// variant added alongside this one -- a flat sibling, not a
+    /// restructuring of `MsSql` itself, so landing #846 later needs no
+    /// reshaping here.
+    MsSql(String),
 }
 
 /// The query a SQL `LogicalSource` runs: either a whole-table scan

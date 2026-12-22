@@ -122,6 +122,29 @@ pub enum RmlError {
         "rejected {property}: literal database connection strings/credentials are not accepted — use \"${{VAR}}\" to reference an environment variable instead"
     )]
     InsecureSqlSource { property: String },
+    /// A MS SQL Server `LogicalSource` error: connection failure, TLS
+    /// negotiation failure, or malformed SQL. Kept as its own additive
+    /// variant (mirroring `Postgres` alongside `Sql`) rather than reusing
+    /// either of those, since `tiberius::error::Error` is a third, unrelated
+    /// error type. `context` is always `${VAR}` (the env var *name*), never
+    /// the resolved connection string or any value read from it — see
+    /// `ast::SqlConnection::MsSql`'s doc comment. See
+    /// [#845](https://github.com/daghovland/rdf-datalog/issues/845).
+    #[error("MS SQL Server error ({context}): {source}")]
+    MsSql {
+        context: String,
+        source: tiberius::error::Error,
+    },
+    /// `translate::choose_join_algorithm` never selects `SqlPushdown` for a
+    /// MS SQL Server source (see that function's doc comment), so this
+    /// should be unreachable in practice — it exists only so
+    /// `sources::sql::SqlConn::open_for_join`'s match over `SqlConnection`
+    /// stays exhaustive without a `todo!()`/`unreachable!()` panic if that
+    /// invariant is ever violated by a future change. Follow-up to actually
+    /// support SQL-pushdown joins against MS SQL Server is tracked in
+    /// [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+    #[error("SQL pushdown joins are not yet supported for {backend} sources")]
+    UnsupportedSqlPushdown { backend: String },
 }
 
 pub fn apply_rml_mapping(
@@ -160,7 +183,7 @@ fn validate_mapping_sources(
                 // No filesystem path to sandbox-confine — the loader has
                 // already validated the env var reference at load time
                 // (`loader::resolve_sql_connection`).
-                SqlConnection::Postgres(_) => {}
+                SqlConnection::Postgres(_) | SqlConnection::MsSql(_) => {}
             },
         }
     }
@@ -304,6 +327,31 @@ mod rml_error_tests {
             err.to_string(),
             "rejected rml:source: literal database connection strings/credentials are not \
              accepted — use \"${VAR}\" to reference an environment variable instead"
+        );
+        assert!(err.source().is_none());
+    }
+
+    #[test]
+    fn mssql_display_shows_env_var_name_never_a_value_and_has_source() {
+        let err = RmlError::MsSql {
+            context: "${MSSQL_DSN}".to_string(),
+            source: tiberius::error::Error::Protocol("boom".into()),
+        };
+        assert_eq!(
+            err.to_string(),
+            "MS SQL Server error (${MSSQL_DSN}): Protocol error: boom"
+        );
+        assert!(err.source().is_some());
+    }
+
+    #[test]
+    fn unsupported_sql_pushdown_display() {
+        let err = RmlError::UnsupportedSqlPushdown {
+            backend: "MsSql".to_string(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "SQL pushdown joins are not yet supported for MsSql sources"
         );
         assert!(err.source().is_none());
     }

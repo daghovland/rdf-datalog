@@ -96,6 +96,7 @@ fn scan_rows(scan: &LogicalScan, base_dir: &Path) -> Result<Vec<Box<dyn SourceRo
                 }
                 // No filesystem path to confine — connects by env-var DSN.
                 SqlConnection::Postgres(var_name) => SqlConnection::Postgres(var_name.clone()),
+                SqlConnection::MsSql(var_name) => SqlConnection::MsSql(var_name.clone()),
             };
             let source = SqlSource::new(connection, sql_ref.query.clone());
             source
