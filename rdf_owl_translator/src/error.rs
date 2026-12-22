@@ -42,4 +42,18 @@ pub enum TranslatorError {
     /// <https://github.com/daghovland/rdf-datalog/issues/143>).
     #[error("invalid OWL individual: {0}")]
     InvalidIndividual(String),
+    /// An anonymous class expression's asserted shape is structurally
+    /// invalid: an `owl:oneOf` list with no valid individual members left
+    /// after skipping malformed ones, an `owl:hasValue` restriction on an
+    /// object property whose value is not a valid individual, or an
+    /// `owl:hasSelf` restriction whose value is not the boolean `true`.
+    /// Previously these fell back to `owl:Thing` with a `log::warn!`; per
+    /// the revised scope of
+    /// <https://github.com/daghovland/rdf-datalog/issues/426>, translation
+    /// now rejects the whole axiom set rather than silently approximating,
+    /// since an `owl:Thing` approximation is unsound when the malformed
+    /// expression appears in subclass position (it would assert the
+    /// superclass holds for every individual in the store).
+    #[error("malformed class expression: {0}")]
+    MalformedClassExpression(String),
 }
