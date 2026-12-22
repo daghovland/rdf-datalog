@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Set a GitHub issue/PR's Status field (Todo/Agent/In Progress/Review/Done)
+# Set a GitHub issue/PR's Status field (Todo/In Progress/Review/Done)
 # on the "Dagalog" project (user project #11) via the Projects v2 GraphQL API.
 #
 #   bash scripts/set-issue-status.sh 381 "In Progress"
 #   bash scripts/set-issue-status.sh 381 Review
 #
-# Status only ever advances Todo -> Agent -> In Progress -> Review -> Done:
-# - Todo: unreviewed backlog.
-# - Agent: the user has reviewed the issue and approved an agent to start
-#   it -- this is the pickup signal agents scan for (replaces the old
-#   `ready` label as the "you may start this" gate; the `ready` label may
-#   still exist on some issues for historical/reference reasons but Status
-#   is authoritative). Set by the user, not by agents.
+# Status only ever advances Todo -> In Progress -> Review -> Done. The
+# pickup gate is not a Status: an agent may start an issue only once the
+# user has assigned it to `dagalog-agent` (see CLAUDE.md, "Issue Status
+# workflow"). The old `Agent` option is being removed (#860).
+# - Todo: not started (assigned to dagalog-agent = an agent may start it).
 # - In Progress: an agent has claimed it and is actively working (mark this
 #   as early as possible -- before or immediately after creating the
 #   worktree, before delegating to a sub-agent -- so a second agent scanning
-#   for Agent-status work never picks up the same issue).
+#   for assigned work never picks up the same issue).
 # - Review: the PR is open and CI is green -- ready for the user's review,
 #   NOT yet merged. This is what "Done" used to mean before this field grew
 #   a dedicated Review state; agents set this, not Done.
@@ -30,7 +28,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <issue-number> <Todo|Agent|'In Progress'|Review|Done>" >&2
+  echo "usage: $0 <issue-number> <Todo|'In Progress'|Review|Done>" >&2
   exit 1
 fi
 
@@ -42,12 +40,11 @@ field_id="PVTSSF_lAHOAAbH684BbhXVzhWRUuE"
 
 case "$status" in
   Todo) option_id="f75ad846" ;;
-  Agent) option_id="15b07ca9" ;;
   "In Progress") option_id="47fc9ee4" ;;
   Review) option_id="e6948ef6" ;;
   Done) option_id="98236657" ;;
   *)
-    echo "error: status must be one of: Todo, Agent, 'In Progress', Review, Done (got: $status)" >&2
+    echo "error: status must be one of: Todo, 'In Progress', Review, Done (got: $status)" >&2
     exit 1
     ;;
 esac
