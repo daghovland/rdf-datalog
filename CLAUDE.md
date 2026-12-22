@@ -49,7 +49,7 @@ When you start an issue, comment on it with the working branch and worktree name
 
 ### Agent GitHub identity
 
-Agents act on GitHub as the machine account `dagalog-agent` (Write access), not as Dag ([#859](https://github.com/daghovland/rdf-datalog/issues/859)). `gh` calls and `git push` both authenticate with that account's token; Dag's own terminal keeps using his account. Never switch to Dag's credentials to get around a permission error: report it instead. The token has no `read:org` scope, so `gh project ...` subcommands fail with "unknown owner type". To add an issue to the project, use the GraphQL `addProjectV2ItemById` mutation instead.
+Agents act on GitHub as the machine account `dagalog-agent` (Write access), not as Dag ([#859](https://github.com/daghovland/rdf-datalog/issues/859)). `gh` calls and `git push` both authenticate with that account's token; Dag's own terminal keeps using his account. Never switch to Dag's credentials to get around a permission error: report it instead.
 
 A ruleset on `main` enforces part of the workflow above: changes need a pull request with one approving review (an account can't approve its own PR), the required CI checks must pass, and force pushes and branch deletion are blocked. The ruleset doesn't stop a Write account from merging once Dag has approved, so the never-merge rule above still applies.
 
