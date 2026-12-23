@@ -542,8 +542,8 @@ impl IncrementalReasoner {
     /// tracked `(Quad, Derivation)` entry, truncate `base` back to its
     /// pre-call quad count, drop every freshly-appended program (truncating
     /// `self.programs` back to its pre-call length), then re-disable every
-    /// rule this call reactivated — in that order, mirroring
-    /// [`Self::undo_rule_deletions`].
+    /// rule this call reactivated, in that order. This path only ever
+    /// appends, so it can still use `truncate_to` rather than an `UndoLog`.
     fn undo_rule_insertions(
         &mut self,
         base: &mut Datastore,
