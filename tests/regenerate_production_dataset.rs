@@ -126,6 +126,41 @@ fn merged_dataset_contains_backlog_and_provenance_data() {
     let _ = std::fs::remove_file(&tmp);
 }
 
+/// The decision log (`backlog/decisions/*.ttl`, #844) must be merged into
+/// the production dataset too, so `https://dagalog.no/id/decision/<N>` has
+/// something to describe once served (issue
+/// [#856](https://github.com/daghovland/rdf-datalog/issues/856)).
+#[test]
+fn merged_dataset_contains_decision_log() {
+    let tmp = tempfile_path("regen-prod-dataset-decisions-test.ttl");
+    run_script(&tmp);
+
+    let ds = load(&tmp);
+    let decision_query = r#"
+        PREFIX bl: <https://dagalog.no/ns/backlog#>
+        SELECT ?text WHERE {
+            <https://dagalog.no/id/decision/1> a bl:Decision ;
+                bl:decisionText ?text .
+        }
+    "#;
+    let result = run_sparql_query(&ds, decision_query).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        result
+            .rows
+            .iter()
+            .any(|row| display(row, "text").contains("decision log")),
+        "expected decision 1 (backlog/decisions/decision-1.ttl) with its bl:decisionText \
+         in the merged dataset, got: {:#?}",
+        result
+            .rows
+            .iter()
+            .map(|row| display(row, "text"))
+            .collect::<Vec<_>>()
+    );
+
+    let _ = std::fs::remove_file(&tmp);
+}
+
 /// A failing/missing snapshot source must not silently produce a partial
 /// merged file, and re-running after a failure must not corrupt an
 /// existing `--out` file (this test only proves the second half: a
