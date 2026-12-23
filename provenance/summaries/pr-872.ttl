@@ -1,0 +1,36 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:872 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rdf_owl_translator: index owl:Axiom reifications for axiom annotations (#831)" ;
+    bl:number 872 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:831 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr872 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:831 ;
+    prov:startedAtTime "2026-12-23T13:34:46Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-23T13:40:05Z"^^xsd:dateTime .
+
+session:pr872Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #831 asked whether two remaining owl:Axiom reification lookups in rdf2owl, left over from #823, cost enough to fix, and to measure before changing code. On the Gene Ontology (RDF/XML release parsed with the new oxrdfxml parser, since riot was unavailable to make go.ttl) temporary counters showed the ann_decls lookup in get_initial_declarations examined 0 candidates and runs only six times, so it was left alone. get_axiom_annotations ran for 302,133 axiom triples and examined 395,833 candidates with 0 hits: not the quadratic blowup the issue guessed, but the per-triple object-predicate lookup and contains_triple probes into the 1.4M-quad store still cost about 290 ms of rdf2owl when skipped outright. Skipping is only an upper bound, so the real fix was measured in one release binary that switched between the old scan and the index on alternating rounds, which avoids the identical-binary trap #829 hit with a shared target dir: rdf2owl median 1265 ms before and 937 ms after over 9 rounds, non-overlapping ranges, identical sorted axiom output (292,825 axioms). The fix moves #829's MetaAnnotationIndex into a shared ReificationIndex and builds a second instance for owl:Axiom nodes, but only those whose owl:annotatedProperty is in the axiom-producing predicate set that extract_axioms_indexed already computes, since extract_axiom never sees other triples. Starting from those predicates instead of from all rdf:type owl:Axiom nodes means GO's 131,783 reifications (all on annotation triples) are never visited, and the index is empty there. Indexing every owl:Axiom node was rejected because #829 measured about 733 ms per million entries to build, which would eat much of the gain. The work counter moved into the index as a Cell so extract_axiom gained only the index parameter, not a stats parameter; the red phase asserted linear work (420 candidates against a bound of 40 for n=20) and zero work on GO-shaped input." ;
+    agp:abstractText "Index owl:Axiom reifications on axiom predicates for rdf2owl axiom annotations; GO rdf2owl median 1265 to 937 ms." ;
+    agp:reasoningFor ghpull:872 ;
+    prov:wasGeneratedBy session:pr872 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr872Summary agp:decisionPoint session:pr872Decision .
+
+session:pr872Decision a agp:Decision ;
+    agp:summaryText "Index only owl:Axiom nodes whose owl:annotatedProperty can produce an axiom, found by starting from those predicates, sharing the ReificationIndex type with the #823 meta-annotation index." ;
+    agp:alternative "Index every rdf:type owl:Axiom node: rejected, it would visit all 131,783 GO reifications at roughly 733 ms per million entries for no lookup hits. Also left the ann_decls lookup unindexed, since it runs six times and examined 0 candidates on GO." .
