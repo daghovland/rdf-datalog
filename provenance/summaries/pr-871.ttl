@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:871 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rml: SQL-pushdown joins for MS SQL Server sources" ;
+    bl:number 871 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:850 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr871 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:850 ;
+    prov:startedAtTime "2026-12-23T13:30:24Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-23T13:35:11Z"^^xsd:dateTime .
+
+session:pr871Summary a agp:TranscriptSummary ;
+    agp:abstractText "MS SQL Server same-connection joins now push down to one T-SQL query via a SqlDialect enum: bracket quoting, TOP 0 discovery, DATALENGTH guard." ;
+    agp:summaryText "PR #852 (issue #845) added MS SQL Server sources to the rml crate but kept same-connection MsSql-to-MsSql joins off the SQL-pushdown tier, because the pushdown helpers emitted SQLite/Postgres SQL (double-quote identifiers, LIMIT 0 column discovery) that T-SQL rejects. Such joins fell back to the Rust hash join, which scans both sides in full. This PR lets them push down. A SqlDialect enum (Ansi for SQLite/Postgres, TSql for MS SQL Server) is threaded through base_query_sql and build_pushdown_query and selected from the connection, so the engine stays dialect-agnostic. This replaced MsSql-specific sibling functions, which would have duplicated the select-list and ON-clause building. T-SQL needs bracket quoting, with a non-splitting column quote, because the schema-splitting table quote would turn a column named a.b into [a].[b]. Column discovery uses SELECT TOP 0 * FROM (q) AS t and reads tiberius column metadata, since a TOP 0 query returns no rows to take names from. It runs on its own bridge thread, for the same nested-runtime reason as PR #852's row iterator. SqlConn::MsSql holds only the env-var name and connects per call, which keeps the DSN unstored. RmlError::UnsupportedSqlPushdown became unreachable and was removed. Two follow-ups were filed rather than fixed: query shapes T-SQL rejects inside a derived table (#873), and case-insensitive collation and trailing-space equality diverging from the hash join (#874), which needs a decision because the fixes defeat index use." ;
+    agp:decisionPoint session:pr871Decision ;
+    agp:reasoningFor ghpull:871 ;
+    prov:wasGeneratedBy session:pr871 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr871Decision a agp:Decision ;
+    agp:summaryText "The empty-join-key guard from PR #359 (c.col <> '') is written as DATALENGTH(c.col) > 0 for T-SQL. SQL Server implicitly converts '' to the column's type, so int_col <> '' means int_col <> 0 and would silently drop join key 0, which the hash join keeps. A uniqueidentifier key would fail to convert at all. DATALENGTH is 0 only for an empty value and NULL for NULL, so it matches the hash join's treatment of empty strings for every column type." ;
+    agp:alternative "CAST(c.col AS NVARCHAR(MAX)) <> N'' was considered and rejected. SQL Server ignores trailing spaces when comparing, so a whitespace-only key would compare equal to N'' and be dropped, while the hash join keeps it. It also adds a cast per row." .
