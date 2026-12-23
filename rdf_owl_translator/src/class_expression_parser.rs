@@ -440,7 +440,8 @@ fn build_annotations(
 ///
 /// Downsides: it widens this module's internals with a diagnostic-only value
 /// (it is only read by tests and the `debug` log line in `build_annotations`),
-/// and it adds one `+= 1` per candidate. It can be removed, together with the
+/// and it adds one add per candidate (to a `Cell` counter inside the
+/// [`ReificationIndex`] since #831). It can be removed, together with the
 /// tests that read it, if that is judged too costly. See
 /// `docs/plans/RDF2OWL_META_ANNOTATION_PERF_823_PLAN.md`.
 ///

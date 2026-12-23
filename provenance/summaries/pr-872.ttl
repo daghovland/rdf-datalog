@@ -11,7 +11,12 @@ ghpull:872 a bl:PullRequest, bl:WorkItem ;
     rdfs:label "rdf_owl_translator: index owl:Axiom reifications for axiom annotations (#831)" ;
     bl:number 872 ;
     bl:state bl:Open ;
-    bl:closesIssue ghissues:831 .
+    bl:closesIssue ghissues:831 ;
+    bl:touchesFile "rdf_owl_translator/src/reification_index.rs" ,
+        "rdf_owl_translator/src/axiom_parser.rs" ,
+        "rdf_owl_translator/src/class_expression_parser.rs" ,
+        "rdf_owl_translator/src/translator.rs" ;
+    bl:touchesCrate <https://dagalog.no/ns/backlog/crate#rdf_owl_translator> .
 
 session:claudeOpus55 a prov:SoftwareAgent ;
     rdfs:label "Claude Opus 5.5" .
