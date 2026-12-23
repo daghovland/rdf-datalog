@@ -172,13 +172,13 @@ fn execute_sql_pushdown_join(
     // database/server; the child's is used here arbitrarily.
     let mut conn = sql::SqlConn::open_for_join(&child_ref.connection, base_dir)?;
 
-    let child_base = sql::base_query_sql(&child_ref.query, sql::SqlDialect::Ansi);
-    let parent_base = sql::base_query_sql(&parent_ref.query, sql::SqlDialect::Ansi);
+    let child_base = sql::base_query_sql(&child_ref.query, conn.dialect());
+    let parent_base = sql::base_query_sql(&parent_ref.query, conn.dialect());
     let child_cols = conn.discover_columns(&child_base)?;
     let parent_cols = conn.discover_columns(&parent_base)?;
 
     let pushdown_sql = sql::build_pushdown_query(
-        sql::SqlDialect::Ansi,
+        conn.dialect(),
         &child_base,
         &parent_base,
         &child_cols,

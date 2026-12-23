@@ -135,16 +135,6 @@ pub enum RmlError {
         context: String,
         source: tiberius::error::Error,
     },
-    /// `translate::choose_join_algorithm` never selects `SqlPushdown` for a
-    /// MS SQL Server source (see that function's doc comment), so this
-    /// should be unreachable in practice — it exists only so
-    /// `sources::sql::SqlConn::open_for_join`'s match over `SqlConnection`
-    /// stays exhaustive without a `todo!()`/`unreachable!()` panic if that
-    /// invariant is ever violated by a future change. Follow-up to actually
-    /// support SQL-pushdown joins against MS SQL Server is tracked in
-    /// [#850](https://github.com/daghovland/rdf-datalog/issues/850).
-    #[error("SQL pushdown joins are not yet supported for {backend} sources")]
-    UnsupportedSqlPushdown { backend: String },
 }
 
 pub fn apply_rml_mapping(
@@ -342,17 +332,5 @@ mod rml_error_tests {
             "MS SQL Server error (${MSSQL_DSN}): Protocol error: boom"
         );
         assert!(err.source().is_some());
-    }
-
-    #[test]
-    fn unsupported_sql_pushdown_display() {
-        let err = RmlError::UnsupportedSqlPushdown {
-            backend: "MsSql".to_string(),
-        };
-        assert_eq!(
-            err.to_string(),
-            "SQL pushdown joins are not yet supported for MsSql sources"
-        );
-        assert!(err.source().is_none());
     }
 }

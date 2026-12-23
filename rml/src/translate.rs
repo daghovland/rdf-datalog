@@ -20,24 +20,15 @@ const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 /// Rust-side `HashJoin` (`RML_JOIN_PLAN.md`). Pure and independently
 /// testable — see [#354](https://github.com/daghovland/rdf-datalog/issues/354).
 ///
-/// `SqlConnection::MsSql` is deliberately excluded from `SqlPushdown`, even
-/// when both sides share the same connection: `sources/sql.rs`'s pushdown
-/// helpers (`quote_identifier`, `discover_columns`'s `LIMIT 0`) are written
-/// for SQLite/Postgres's dialect and aren't valid T-SQL (bracket quoting,
-/// `TOP 0`). A MS SQL Server to MS SQL Server join falls back to
-/// `HashJoin` instead — correctness over an optimization this issue didn't
-/// need. See [#845](https://github.com/daghovland/rdf-datalog/issues/845)
-/// and the MS SQL Server pushdown follow-up,
-/// [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+/// This applies to every SQL backend, MS SQL Server included: the pushdown
+/// query is written in the connection's `sources::sql::SqlDialect` (see
+/// [#850](https://github.com/daghovland/rdf-datalog/issues/850)).
 pub fn choose_join_algorithm(
     child_source: &LogicalSourceRef,
     parent_source: &LogicalSourceRef,
 ) -> JoinAlgorithm {
     match (child_source, parent_source) {
-        (LogicalSourceRef::Sql(c), LogicalSourceRef::Sql(p))
-            if c.connection == p.connection
-                && !matches!(c.connection, crate::ast::SqlConnection::MsSql(_)) =>
-        {
+        (LogicalSourceRef::Sql(c), LogicalSourceRef::Sql(p)) if c.connection == p.connection => {
             JoinAlgorithm::SqlPushdown
         }
         _ => JoinAlgorithm::HashJoin,
