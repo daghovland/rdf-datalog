@@ -57,6 +57,13 @@ pub struct IncrementalReasoner {
     /// `--cfg test`, which does not happen when `datalog` is pulled in as a
     /// dependency of another crate's test binary.
     pub(crate) fallback_count: usize,
+    /// The tipping-point fraction above which a deletion falls back to full
+    /// re-materialisation. Always [`FALLBACK_THRESHOLD`] outside tests;
+    /// the differential tests for
+    /// [#869](https://github.com/daghovland/rdf-datalog/issues/869) set it
+    /// to infinity so tiny programs exercise the incremental path instead
+    /// of passing trivially through the (correct-by-construction) fallback.
+    pub(crate) fallback_threshold: f64,
 }
 
 impl IncrementalReasoner {
@@ -82,6 +89,7 @@ impl IncrementalReasoner {
         Ok(IncrementalReasoner {
             programs,
             fallback_count: 0,
+            fallback_threshold: FALLBACK_THRESHOLD,
         })
     }
 
@@ -121,7 +129,7 @@ impl IncrementalReasoner {
             .iter()
             .map(|p| p.derived_from.iter().count())
             .sum();
-        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > FALLBACK_THRESHOLD {
+        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > self.fallback_threshold {
             // PD is large relative to the closure: full rebuild is cheaper.
             return self.full_rematerialise(base, deletes);
         }
@@ -200,7 +208,7 @@ impl IncrementalReasoner {
             .iter()
             .map(|p| p.derived_from.iter().count())
             .sum();
-        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > FALLBACK_THRESHOLD {
+        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > self.fallback_threshold {
             return self.full_rematerialise_rules(base, &targets);
         }
 
@@ -1270,6 +1278,9 @@ fn reconstruct_substitution(rule: &Rule, derivation: &Derivation) -> Option<Subs
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod negation_strata_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5956,6 +5967,7 @@ mod tests {
         let reasoner = IncrementalReasoner {
             programs: vec![program],
             fallback_count: 0,
+            fallback_threshold: FALLBACK_THRESHOLD,
         };
 
         let f_is_boundary = Quad {
