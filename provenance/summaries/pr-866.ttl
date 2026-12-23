@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:866 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "Serve the decision log (backlog/decisions/*.ttl) in the backlog/provenance dataset" ;
+    bl:number 866 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:856 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr866 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:856 ;
+    prov:startedAtTime "2026-12-23T10:53:02Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-23T10:57:10Z"^^xsd:dateTime .
+
+session:pr866Summary a agp:TranscriptSummary ;
+    agp:abstractText "Decision log added to both dataset scripts; a real-server test proves /id/decision/1 303s and describes. Prod base IRI gap filed as #867." ;
+    agp:summaryText "Issue #856: decision IRIs (https://dagalog.no/id/decision/N, from #844) dereferenced to an empty /describe because the served dataset never loaded backlog/decisions/*.ttl. The dataset is assembled in two hand-maintained shell lists, scripts/regenerate-production-dataset.sh (production) and scripts/serve-backlog.sh (local dev), kept in sync by a set-equality test. Both had to change. The production script needed the glob in two places, because --print-sources exits before the merge loop, so fixing only one would make the printed list disagree with what is actually merged. No Rust loader change was needed; dagalog already loads every --data file into one Datastore. Tests: regenerate_production_dataset asserts decision 1 and its bl:decisionText are in the merged file. serve_backlog_provenance asserts a decisions path in the resolved list, and starts a real sparql_endpoint (serve_on_listener) loaded with the script's files, then checks GET /id/decision/1 returns 303 to /describe and that it returns the decision text. That uses raw HTTP over std TcpStream, so no HTTP client was added to the root crate's dev-dependencies, only explicit tokio net/sync features. While writing the redirect test it turned out the /id route builds the IRI from config.base_iri, and production passes no --base-iri, so it defaults to http://localhost:3030. Production dereferencing therefore still 404s. The test sets base_iri to https://dagalog.no explicitly. Changing the compose file was deferred, because base_iri also drives Service Description, VoID and GSP graph IRIs and the public domain could not be verified here. Filed as #867." ;
+    agp:reasoningFor ghpull:866 ;
+    prov:wasGeneratedBy session:pr866 ;
+    prov:wasAttributedTo session:claudeOpus55 ;
+    agp:decisionPoint session:pr866Decision1 .
+
+session:pr866Decision1 a agp:Decision ;
+    agp:summaryText "Leave production base_iri unchanged in this PR. The dereference test overrides base_iri to https://dagalog.no, and the production gap is filed as #867." ;
+    agp:alternative "Set DAGALOG_BASE_IRI in deploy/docker-compose.public.yml. Rejected for this PR: it also changes Service Description, VoID and GSP graph IRIs, and the public domain could not be confirmed as dagalog.no." .
