@@ -53,7 +53,7 @@ impl SqlSource {
     }
 
     fn collect_rows(&self) -> Result<Vec<RawRow>, RmlError> {
-        let sql = base_query_sql(&self.query);
+        let sql = base_query_sql(&self.query, SqlDialect::Ansi);
         let row_limit = self.row_limit.unwrap_or(crate::MAX_SOURCE_ROWS);
         match &self.connection {
             SqlConnection::Sqlite(db_path) => {
@@ -237,7 +237,7 @@ pub fn open_readonly(db_path: &std::path::Path) -> Result<Connection, RmlError> 
 /// `SqlQuery::Query` text is trimmed of trailing whitespace and a trailing
 /// `;` so it composes safely as a subquery (`FROM (<text>) AS c`) — a bare
 /// `SELECT ...;` would otherwise break that wrapping.
-pub fn base_query_sql(query: &SqlQuery) -> String {
+pub fn base_query_sql(query: &SqlQuery, _dialect: SqlDialect) -> String {
     match query {
         SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_identifier(name)),
         SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
@@ -259,6 +259,26 @@ fn mssql_base_query_sql(query: &SqlQuery) -> String {
         SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_mssql_identifier(name)),
         SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlDialect {
+    Ansi,
+    TSql,
+}
+
+impl SqlDialect {
+    pub fn of(_connection: &SqlConnection) -> Self {
+        todo!("#850")
+    }
+}
+
+fn column_discovery_sql(_dialect: SqlDialect, _base_sql: &str) -> String {
+    todo!("#850")
+}
+
+fn quote_mssql_column(_name: &str) -> String {
+    todo!("#850")
 }
 
 /// Run `sql` (no bound parameters) against `conn`, mapping every row into a
@@ -343,6 +363,7 @@ pub fn discover_columns(conn: &Connection, base_sql: &str) -> Result<Vec<String>
 /// guard: SQL's `NULL = NULL` is already `NULL` (never true), matching the
 /// hash join's "no key, no match" behaviour for missing columns.
 pub fn build_pushdown_query(
+    _dialect: SqlDialect,
     child_base: &str,
     parent_base: &str,
     child_cols: &[String],
@@ -858,6 +879,7 @@ mod tests {
     #[test]
     fn build_pushdown_query_prefixes_and_aliases_every_column() {
         let sql = build_pushdown_query(
+            SqlDialect::Ansi,
             "SELECT * FROM \"student\"",
             "SELECT * FROM \"sport\"",
             &["id".to_string(), "sport_id".to_string()],
@@ -879,6 +901,7 @@ mod tests {
     #[test]
     fn build_pushdown_query_ands_multiple_conditions() {
         let sql = build_pushdown_query(
+            SqlDialect::Ansi,
             "SELECT * FROM \"a\"",
             "SELECT * FROM \"b\"",
             &["x".to_string()],
@@ -918,5 +941,129 @@ mod tests {
     fn quote_mssql_identifier_doubles_embedded_closing_brackets() {
         assert_eq!(quote_mssql_identifier("a]b"), "[a]]b]");
         assert_eq!(quote_mssql_identifier("dbo.a]b"), "[dbo].[a]]b]");
+    }
+
+    // ── T-SQL dialect (MS SQL Server pushdown, #850) ──
+
+    #[test]
+    fn dialect_of_connection() {
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::Sqlite("x.sqlite".into())),
+            SqlDialect::Ansi
+        );
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::Postgres("PG".to_string())),
+            SqlDialect::Ansi
+        );
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::MsSql("MSSQL".to_string())),
+            SqlDialect::TSql
+        );
+    }
+
+    #[test]
+    fn quote_mssql_column_doubles_embedded_closing_brackets() {
+        assert_eq!(quote_mssql_column("a]b"), "[a]]b]");
+    }
+
+    #[test]
+    fn quote_mssql_column_does_not_split_on_dots() {
+        // Unlike table names, a column (or `child_`/`parent_` alias) is a
+        // single identifier: `a.b` must stay one bracket-quoted name.
+        assert_eq!(quote_mssql_column("a.b"), "[a.b]");
+    }
+
+    #[test]
+    fn base_query_sql_tsql_table_is_bracket_quoted_and_schema_split() {
+        assert_eq!(
+            base_query_sql(&SqlQuery::Table("dbo.Student".to_string()), SqlDialect::TSql),
+            "SELECT * FROM [dbo].[Student]"
+        );
+    }
+
+    #[test]
+    fn base_query_sql_ansi_table_is_double_quoted() {
+        assert_eq!(
+            base_query_sql(&SqlQuery::Table("student".to_string()), SqlDialect::Ansi),
+            "SELECT * FROM \"student\""
+        );
+    }
+
+    #[test]
+    fn base_query_sql_trims_trailing_semicolon_in_both_dialects() {
+        for dialect in [SqlDialect::Ansi, SqlDialect::TSql] {
+            assert_eq!(
+                base_query_sql(&SqlQuery::Query("SELECT 1 ; ".to_string()), dialect),
+                "SELECT 1"
+            );
+        }
+    }
+
+    #[test]
+    fn column_discovery_sql_ansi_uses_limit_0() {
+        assert_eq!(
+            column_discovery_sql(SqlDialect::Ansi, "SELECT * FROM \"t\""),
+            "SELECT * FROM (SELECT * FROM \"t\") LIMIT 0"
+        );
+    }
+
+    #[test]
+    fn column_discovery_sql_tsql_uses_top_0_and_names_the_derived_table() {
+        // T-SQL has no `LIMIT`, and requires every derived table to be aliased.
+        assert_eq!(
+            column_discovery_sql(SqlDialect::TSql, "SELECT * FROM [t]"),
+            "SELECT TOP 0 * FROM (SELECT * FROM [t]) AS t"
+        );
+    }
+
+    #[test]
+    fn build_pushdown_query_tsql_brackets_prefixes_and_aliases_every_column() {
+        let sql = build_pushdown_query(
+            SqlDialect::TSql,
+            "SELECT * FROM [student]",
+            "SELECT * FROM [sport]",
+            &["id".to_string(), "sport_id".to_string()],
+            &["id".to_string(), "na]me".to_string()],
+            &[JoinCondition {
+                left_column: "sport_id".to_string(),
+                right_column: "id".to_string(),
+            }],
+        );
+        // The empty-string guard is `DATALENGTH(..) > 0`, not `<> ''`: T-SQL
+        // implicitly converts `''` to the column's type, so `int_col <> ''`
+        // would mean `int_col <> 0` (silently dropping key 0) and a
+        // `uniqueidentifier` key would fail to convert.
+        assert_eq!(
+            sql,
+            "SELECT c.[id] AS [child_id], c.[sport_id] AS [child_sport_id], \
+             p.[id] AS [parent_id], p.[na]]me] AS [parent_na]]me] \
+             FROM (SELECT * FROM [student]) AS c JOIN (SELECT * FROM [sport]) AS p \
+             ON (c.[sport_id] = p.[id] AND DATALENGTH(c.[sport_id]) > 0 AND DATALENGTH(p.[id]) > 0)"
+        );
+    }
+
+    #[test]
+    fn build_pushdown_query_tsql_ands_multiple_conditions() {
+        let sql = build_pushdown_query(
+            SqlDialect::TSql,
+            "SELECT * FROM [a]",
+            "SELECT * FROM [b]",
+            &["x".to_string()],
+            &["y".to_string()],
+            &[
+                JoinCondition {
+                    left_column: "x".to_string(),
+                    right_column: "y".to_string(),
+                },
+                JoinCondition {
+                    left_column: "z".to_string(),
+                    right_column: "w".to_string(),
+                },
+            ],
+        );
+        assert!(sql.ends_with(
+            "ON (c.[x] = p.[y] AND DATALENGTH(c.[x]) > 0 AND DATALENGTH(p.[y]) > 0) \
+             AND (c.[z] = p.[w] AND DATALENGTH(c.[z]) > 0 AND DATALENGTH(p.[w]) > 0)"
+        ));
     }
 }

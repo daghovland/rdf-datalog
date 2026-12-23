@@ -447,6 +447,43 @@ fn choose_join_algorithm_csv_csv_is_hash_join() {
     );
 }
 
+fn mssql_source(dsn_var: &str, table: &str) -> LogicalSourceRef {
+    LogicalSourceRef::Sql(SqlSourceRef {
+        connection: SqlConnection::MsSql(dsn_var.to_string()),
+        query: SqlQuery::Table(table.to_string()),
+    })
+}
+
+#[test]
+fn choose_join_algorithm_same_connection_mssql_mssql_is_pushdown() {
+    let child = mssql_source("MSSQL_DSN", "dbo.student");
+    let parent = mssql_source("MSSQL_DSN", "dbo.sport");
+    assert_eq!(
+        choose_join_algorithm(&child, &parent),
+        JoinAlgorithm::SqlPushdown
+    );
+}
+
+#[test]
+fn choose_join_algorithm_different_connection_mssql_mssql_is_hash_join() {
+    let child = mssql_source("MSSQL_DSN_A", "dbo.student");
+    let parent = mssql_source("MSSQL_DSN_B", "dbo.sport");
+    assert_eq!(
+        choose_join_algorithm(&child, &parent),
+        JoinAlgorithm::HashJoin
+    );
+}
+
+#[test]
+fn choose_join_algorithm_mssql_sqlite_is_hash_join() {
+    let child = mssql_source("MSSQL_DSN", "dbo.student");
+    let parent = sql_source("school.sqlite", "sport");
+    assert_eq!(
+        choose_join_algorithm(&child, &parent),
+        JoinAlgorithm::HashJoin
+    );
+}
+
 fn sql_triples_map(id: &str, db_path: &str, table: &str, subject_template: &str) -> TriplesMap {
     let mut tm = simple_triples_map("unused.csv", subject_template);
     tm.id = IriReference(id.to_string());
