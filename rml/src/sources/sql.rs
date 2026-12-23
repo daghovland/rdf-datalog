@@ -825,17 +825,18 @@ mod mssql {
             // Legacy DATETIME/SMALLDATETIME and the newer DATE/TIME/
             // DATETIME2 types have no mapping fixture exercising them yet
             // -- logged and skipped rather than guessing a lexical form,
-            // same "no silent guess" policy as DATETIMEOFFSET above. Follow-up
-            // tracked alongside #850 if a concrete need for these shows up.
+            // same "no silent guess" policy as DATETIMEOFFSET above. Lexical
+            // forms (and join-tier agreement on these columns) are tracked
+            // in [#875](https://github.com/daghovland/rdf-datalog/issues/875).
             ColumnData::DateTime(_) | ColumnData::SmallDateTime(_) => {
                 log::warn!(
-                    "MS SQL source: DATETIME/SMALLDATETIME column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: DATETIME/SMALLDATETIME column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
             ColumnData::Date(_) | ColumnData::Time(_) | ColumnData::DateTime2(_) => {
                 log::warn!(
-                    "MS SQL source: DATE/TIME/DATETIME2 column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: DATE/TIME/DATETIME2 column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
@@ -847,7 +848,7 @@ mod mssql {
             }
             ColumnData::Xml(_) => {
                 log::warn!(
-                    "MS SQL source: XML column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: XML column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
