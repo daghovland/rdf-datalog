@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:876 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "datalog: maintain negation strata in order on insert, delete and rule retraction (#869)" ;
+    bl:number 876 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:869 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr876 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:869 ;
+    prov:startedAtTime "2026-12-23T13:47:33Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-23T13:56:34Z"^^xsd:dateTime .
+
+session:pr876Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #869 reported that deleting a fact blocking a NOT left a stale fact in a higher stratum (A :- Seed, NOT Flag; B :- Seed, NOT A), and that adding false :- A, B made the same delete fail with HTTP 500. Dag asked for a review of the deletion approach as a whole, because deletion bugs kept returning (#109, #591, #679, #780). The review found that every derivation records only positive witnesses, and each entry point handled one direction across all strata at once: delete overdeleted along positive witnesses and reran every stratum, insert ran a positive pass and then the #679 negation post-pass, and rule retraction had no negation handling. Under stratified negation each stratum boundary flips the direction of a change, so every path missed the opposite direction somewhere, and the post-pass let constraints fire on stale facts before retraction. Writing the tests first turned up further members of the class: asserted facts that were also derived were deleted by overdeletion or never became base facts when inserted, rebuild_from_base and the deletion fallback reset DerivedFromIndex with Default and so silently disabled negation invalidation afterwards, and /{dataset}/update mapped a rolled-back contradiction to 500. The fix is one routine, IncrementalReasoner::maintain, used by insert, delete and rule retraction, that walks strata in order carrying net added and removed facts upward, overdeletes per stratum (lost witness, retracted rule, or NOT falsified by an added fact), then reruns the stratum fully or delta-seeded. Rollback moved from truncate_to to an explicit undo log, since removals and additions now interleave. A differential test compares incremental maintenance with fresh materialisation over five programs, hand-written and seeded pseudo-random sequences, with and without the 25% fallback, which would otherwise hide bugs in tiny programs." ;
+    agp:abstractText "Unified per-stratum incremental maintenance for insert, delete and rule retraction, so negation across strata stays correct; differential test." ;
+    agp:decisionPoint session:pr876Decision ;
+    agp:reasoningFor ghpull:876 ;
+    prov:wasGeneratedBy session:pr876 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr876Decision a agp:Decision ;
+    agp:summaryText "Fixed #869 inside the existing DRed design by driving it one stratum at a time with a net delta in both directions, shared by all three entry points, rather than starting the #719 Backward/Forward redesign here." ;
+    agp:alternative "Calling the #679 negation post-pass after the delete path was rejected: it fixes the plain case but not the constraint case, because all strata still run before stale facts are retracted. Doing the #719 B/F redesign now was rejected as too large for a bug fix; B/F would change how each stratum decides what to delete, not the stratum order, so it can build on this." .
