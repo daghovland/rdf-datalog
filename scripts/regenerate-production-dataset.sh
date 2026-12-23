@@ -8,8 +8,10 @@
 # regeneration + provenance/summaries/*.ttl -- proven to work (it's what
 # deploy/docker-compose.public.yml's dagalog service actually loads via
 # --data /data/dataset.ttl) but never repeated, so it drifted stale. This
-# script reproduces that exact same four-part shape, so it can be re-run
-# on a schedule instead of by hand.
+# script reproduces that same shape, so it can be re-run on a schedule
+# instead of by hand. It also merges the decision log,
+# backlog/decisions/*.ttl (#844), so decision IRIs
+# (https://dagalog.no/id/decision/<N>) have triples to describe (#856).
 #
 # Usage:
 #   scripts/regenerate-production-dataset.sh [OPTIONS]
@@ -37,10 +39,11 @@
 #                          backlog/examples/snapshot.ttl -- the same file a
 #                          live regeneration would refresh in place, so
 #                          this reflects its *static* location, not a
-#                          scratch regeneration path -- and every
-#                          provenance/summaries/*.ttl) and exit, without
+#                          scratch regeneration path -- every
+#                          provenance/summaries/*.ttl, and every
+#                          backlog/decisions/*.ttl) and exit, without
 #                          writing or restarting anything. This is
-#                          deliberately the SAME four-part shape
+#                          deliberately the SAME file list
 #                          scripts/serve-backlog.sh --print-data-args
 #                          resolves for local dev, so a test can assert the
 #                          two never silently diverge.
@@ -89,7 +92,7 @@ if [ "$PRINT_SOURCES" -eq 1 ]; then
   printf '%s\n' "${VOCAB_FILES[@]}"
   printf '%s\n' "$REPO_ROOT/backlog/examples/snapshot.ttl"
   shopt -s nullglob
-  for f in "$REPO_ROOT"/provenance/summaries/*.ttl; do
+  for f in "$REPO_ROOT"/provenance/summaries/*.ttl "$REPO_ROOT"/backlog/decisions/*.ttl; do
     printf '%s\n' "$f"
   done
   shopt -u nullglob
@@ -116,7 +119,7 @@ for f in "${VOCAB_FILES[@]}" "$SNAPSHOT_FILE"; do
   echo >> "$MERGED_TMP"
 done
 shopt -s nullglob
-for f in "$REPO_ROOT"/provenance/summaries/*.ttl; do
+for f in "$REPO_ROOT"/provenance/summaries/*.ttl "$REPO_ROOT"/backlog/decisions/*.ttl; do
   cat "$f" >> "$MERGED_TMP"
   echo >> "$MERGED_TMP"
 done

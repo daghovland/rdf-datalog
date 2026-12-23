@@ -9,7 +9,9 @@ Contact: hovlanddag@gmail.com
 //! Proves `scripts/regenerate-production-dataset.sh` (issue
 //! [#565](https://github.com/daghovland/rdf-datalog/issues/565)) actually
 //! produces a single loadable Turtle file combining the backlog ontology,
-//! the backlog snapshot, and the provenance summaries -- the same shape
+//! the backlog snapshot, the provenance summaries, and (since
+//! [#856](https://github.com/daghovland/rdf-datalog/issues/856)) the decision
+//! log `backlog/decisions/*.ttl` -- the same shape
 //! this session found already hand-built (once, and now stale) in this
 //! host's own `data/dataset.ttl`. See
 //! [`docs/plans/WIRE_BACKLOG_SNAPSHOT_565_PLAN.md`](../docs/plans/WIRE_BACKLOG_SNAPSHOT_565_PLAN.md).

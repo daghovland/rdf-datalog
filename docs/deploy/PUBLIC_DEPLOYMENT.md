@@ -153,13 +153,16 @@ scripts/regenerate-production-dataset.sh
 
 This regenerates the backlog snapshot (`gh api`, so needs `gh` CLI
 authenticated on this host — the same auth already used to build/deploy),
-concatenates it with the backlog/provenance ontology and every
-`provenance/summaries/*.ttl` file into `data/dataset.ttl`, and restarts the
+concatenates it with the backlog/provenance ontology, every
+`provenance/summaries/*.ttl` file, and the decision log
+(`backlog/decisions/*.ttl`, [#856](https://github.com/daghovland/rdf-datalog/issues/856))
+into `data/dataset.ttl`, and restarts the
 `dagalog` service so it re-reads the new file (`--read-only` mode loads
 once at startup, with no hot reload).
 
-**Freshness split, worth knowing:** `provenance/summaries/*.ttl` only
-updates on this checkout's next `git pull` (they're committed to `main` by
+**Freshness split, worth knowing:** `provenance/summaries/*.ttl` and
+`backlog/decisions/*.ttl` only
+update on this checkout's next `git pull` (they're committed to `main` by
 each PR's own workflow step), while the backlog snapshot itself refreshes
 every time this script runs, independent of `git pull`. A stale checkout
 still gets a fresh *snapshot* but stale *summaries*.

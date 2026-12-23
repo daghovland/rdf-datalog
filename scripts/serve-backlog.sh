@@ -64,7 +64,9 @@ DATA_FILES=(
   "$REPO_ROOT/backlog/ontology/agentprov-vocabulary.ttl"
   "$REPO_ROOT/backlog/examples/snapshot.ttl"
 )
-for f in "$REPO_ROOT"/provenance/summaries/*.ttl; do
+# The decision log (backlog/decisions/*.ttl, #844) is served too, so
+# decision IRIs have triples to describe (#856).
+for f in "$REPO_ROOT"/provenance/summaries/*.ttl "$REPO_ROOT"/backlog/decisions/*.ttl; do
   DATA_FILES+=("$f")
 done
 
