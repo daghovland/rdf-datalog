@@ -13,10 +13,12 @@ Contact: hovlanddag@gmail.com
 use crate::class_expression_parser::OntologyDeclarations;
 use crate::error::TranslatorError;
 use crate::ingress::{WellKnownIds, get_rdf_list_elements, try_get_individual};
+use crate::reification_index::ReificationIndex;
 use dag_rdf::GraphElementId;
 use dag_rdf::datastore::Datastore;
 use dag_rdf::ingress::Triple;
 use owl_ontology::*;
+use std::collections::HashSet;
 
 /// All predicate IDs that `extract_axiom` handles in its non-wildcard arms.
 ///
@@ -42,16 +44,63 @@ pub fn axiom_structural_predicate_ids(ids: &WellKnownIds) -> Vec<GraphElementId>
     ]
 }
 
+/// Predicates whose triples can produce an axiom: the structural ones
+/// [`extract_axiom`] matches on plus every declared object and data property.
+pub(crate) fn axiom_predicate_ids(
+    ids: &WellKnownIds,
+    decls: &OntologyDeclarations,
+) -> HashSet<GraphElementId> {
+    let mut pred_ids: HashSet<_> = axiom_structural_predicate_ids(ids).into_iter().collect();
+    pred_ids.extend(decls.object_property_expressions.keys().copied());
+    pred_ids.extend(decls.data_property_expressions.keys().copied());
+    pred_ids
+}
+
+/// `owl:Axiom` reification nodes whose `owl:annotatedProperty` is in
+/// `pred_ids`, by the triple they reify
+/// ([#831](https://github.com/daghovland/rdf-datalog/issues/831); see
+/// [`ReificationIndex`] for why). [`extract_axiom`] only sees triples with a
+/// predicate in `pred_ids`, so reifications of other triples (on the Gene
+/// Ontology all 131,783 of them, on annotation triples) are never indexed.
+pub(crate) fn axiom_reification_index(
+    datastore: &Datastore,
+    ids: &WellKnownIds,
+    pred_ids: &HashSet<GraphElementId>,
+) -> ReificationIndex {
+    let mut nodes: Vec<GraphElementId> = pred_ids
+        .iter()
+        .flat_map(|&p| {
+            datastore
+                .get_triples_with_object_predicate(p, ids.owl_annotated_property_id)
+                .map(|tr| tr.subject)
+        })
+        .filter(|&node| {
+            datastore.contains_triple(&Triple {
+                subject: node,
+                predicate: ids.rdf_type_id,
+                obj: ids.owl_axiom_id,
+            })
+        })
+        .collect();
+    // A node with several annotated properties in `pred_ids` is found once per
+    // property; index it once.
+    nodes.sort_unstable();
+    nodes.dedup();
+    ReificationIndex::build(datastore, ids, nodes, |p| pred_ids.contains(&p))
+}
+
 /// Get any axiom annotations for a triple (Table 17 in the spec).
 fn get_axiom_annotations(
     datastore: &Datastore,
     ids: &WellKnownIds,
     decls: &OntologyDeclarations,
+    axiom_reifications: &ReificationIndex,
     triple: &Triple,
 ) -> Vec<Annotation> {
     datastore
         .get_triples_with_object_predicate(triple.subject, ids.owl_annotated_source_id)
         .filter(|src_tr| {
+            axiom_reifications.note_examined(1);
             let ax = src_tr.subject;
             datastore.contains_triple(&Triple {
                 subject: ax,
@@ -79,14 +128,18 @@ fn get_axiom_annotations(
 /// <https://github.com/daghovland/rdf-datalog/issues/363>.
 ///
 /// Dispatch is by `GraphElementId` (u32) rather than IRI string for O(1) matching.
-pub fn extract_axiom(
+///
+/// `axiom_reifications` comes from [`axiom_reification_index`]; a triple
+/// whose predicate was not in the set given there gets no axiom annotations.
+pub(crate) fn extract_axiom(
     datastore: &Datastore,
     ids: &WellKnownIds,
     decls: &OntologyDeclarations,
+    axiom_reifications: &ReificationIndex,
     triple: &Triple,
 ) -> Result<Option<Axiom>, TranslatorError> {
     let res = &datastore.resources;
-    let axiom_anns = get_axiom_annotations(datastore, ids, decls, triple);
+    let axiom_anns = get_axiom_annotations(datastore, ids, decls, axiom_reifications, triple);
 
     Ok(match triple.predicate {
         // ── rdf:type ────────────────────────────────────────────────────────
@@ -638,18 +691,15 @@ ex:Fido         owl:sameAs ex:FidoAlt .
 
         let ids = WellKnownIds::new(&mut ds.resources);
         let decls = OntologyDeclarations::build(&ds, &ids).unwrap();
+        let axr = axiom_reification_index(&ds, &ids, &axiom_predicate_ids(&ids, &decls));
 
         // Indexed path
-        use std::collections::HashSet;
-        let mut pred_ids: HashSet<GraphElementId> =
-            axiom_structural_predicate_ids(&ids).into_iter().collect();
-        pred_ids.extend(decls.object_property_expressions.keys().copied());
-        pred_ids.extend(decls.data_property_expressions.keys().copied());
+        let pred_ids = axiom_predicate_ids(&ids, &decls);
         let indexed: Vec<Axiom> = pred_ids
             .iter()
             .flat_map(|&p| {
                 ds.get_triples_with_predicate(p)
-                    .filter_map(|t| extract_axiom(&ds, &ids, &decls, &t).unwrap())
+                    .filter_map(|t| extract_axiom(&ds, &ids, &decls, &axr, &t).unwrap())
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -665,7 +715,7 @@ ex:Fido         owl:sameAs ex:FidoAlt .
                     predicate: q.predicate,
                     obj: q.obj,
                 };
-                extract_axiom(&ds, &ids, &decls, &triple).unwrap()
+                extract_axiom(&ds, &ids, &decls, &axr, &triple).unwrap()
             })
             .collect();
 
@@ -689,6 +739,7 @@ ex:Fido         owl:sameAs ex:FidoAlt .
         turtle::parse_turtle(&mut ds, ttl.as_bytes()).unwrap();
         let ids = WellKnownIds::new(&mut ds.resources);
         let decls = OntologyDeclarations::build(&ds, &ids).unwrap();
+        let axr = axiom_reification_index(&ds, &ids, &axiom_predicate_ids(&ids, &decls));
 
         let triple = ds
             .get_triples_with_predicate(ids.rdf_type_id)
@@ -704,7 +755,7 @@ ex:Fido         owl:sameAs ex:FidoAlt .
                         == Some(type_iri)
             })
             .unwrap_or_else(|| panic!("no rdf:type triple found for {subject_iri} a {type_iri}"));
-        extract_axiom(&ds, &ids, &decls, &triple)
+        extract_axiom(&ds, &ids, &decls, &axr, &triple)
     }
 
     #[test]
@@ -914,6 +965,7 @@ ex:Disj a owl:AllDisjointProperties ;
 
         let ids = WellKnownIds::new(&mut ds.resources);
         let decls = OntologyDeclarations::build(&ds, &ids).unwrap();
+        let axr = axiom_reification_index(&ds, &ids, &axiom_predicate_ids(&ids, &decls));
 
         let all_disjoint_properties_type_id = ids.owl_all_disjoint_properties_id;
         let triple = ds
@@ -921,7 +973,7 @@ ex:Disj a owl:AllDisjointProperties ;
             .find(|tr| tr.obj == all_disjoint_properties_type_id)
             .expect("owl2rdf must emit an owl:AllDisjointProperties rdf:type triple");
 
-        let result = extract_axiom(&ds, &ids, &decls, &triple).unwrap();
+        let result = extract_axiom(&ds, &ids, &decls, &axr, &triple).unwrap();
         match result {
             Some(Axiom::AxiomDataPropertyAxiom(DataPropertyAxiom::DisjointDataProperties(
                 _,
@@ -1054,6 +1106,7 @@ ex:Diff a owl:AllDifferent .
 
         let ids = WellKnownIds::new(&mut ds.resources);
         let decls = OntologyDeclarations::build(&ds, &ids).unwrap();
+        let axr = axiom_reification_index(&ds, &ids, &axiom_predicate_ids(&ids, &decls));
 
         let all_different_type_id = ids.owl_all_different_id;
         let triple = ds
@@ -1061,7 +1114,7 @@ ex:Diff a owl:AllDifferent .
             .find(|tr| tr.obj == all_different_type_id)
             .expect("owl2rdf must emit an owl:AllDifferent rdf:type triple");
 
-        let result = extract_axiom(&ds, &ids, &decls, &triple).unwrap();
+        let result = extract_axiom(&ds, &ids, &decls, &axr, &triple).unwrap();
         match result {
             Some(Axiom::AxiomAssertion(Assertion::DifferentIndividuals(_, individuals))) => {
                 assert_eq!(
@@ -1072,5 +1125,150 @@ ex:Diff a owl:AllDifferent .
             }
             other => panic!("expected a DifferentIndividuals axiom, got {other:?}"),
         }
+    }
+
+    // ── Axiom-annotation lookup work (#831) ─────────────────────────────────
+
+    const RDFS_COMMENT_IRI: &str = "http://www.w3.org/2000/01/rdf-schema#comment";
+    const RDFS_LABEL_IRI: &str = "http://www.w3.org/2000/01/rdf-schema#label";
+    const HAS_DB_XREF_IRI: &str = "http://www.geneontology.org/formats/oboInOwl#hasDbXref";
+
+    fn iri(ds: &mut Datastore, s: &str) -> GraphElementId {
+        ds.add_node_resource(dag_rdf::RdfResource::Iri(dag_rdf::IriReference(
+            s.to_string(),
+        )))
+    }
+
+    fn lit(ds: &mut Datastore, s: String) -> GraphElementId {
+        ds.add_literal_resource(ingress::RdfLiteral::LiteralString(s))
+    }
+
+    fn add(
+        ds: &mut Datastore,
+        subject: GraphElementId,
+        predicate: GraphElementId,
+        obj: GraphElementId,
+    ) {
+        ds.add_triple(Triple {
+            subject,
+            predicate,
+            obj,
+        });
+    }
+
+    /// Reify `(source, property, target)` with a fresh `owl:Axiom` blank node.
+    fn reify_axiom(
+        ds: &mut Datastore,
+        ids: &WellKnownIds,
+        (source, property, target): (GraphElementId, GraphElementId, GraphElementId),
+    ) -> GraphElementId {
+        let node = ds.resources.create_unnamed_anon_resource();
+        add(ds, node, ids.rdf_type_id, ids.owl_axiom_id);
+        add(ds, node, ids.owl_annotated_source_id, source);
+        add(ds, node, ids.owl_annotated_property_id, property);
+        add(ds, node, ids.owl_annotated_target_id, target);
+        node
+    }
+
+    /// Extract every axiom the way `translator::extract_axioms_indexed` does,
+    /// returning the axioms and the reification candidates examined.
+    fn extract_all_with_work(ds: &Datastore, ids: &WellKnownIds) -> (Vec<Axiom>, usize) {
+        let decls = OntologyDeclarations::build(ds, ids).unwrap();
+        let pred_ids = axiom_predicate_ids(ids, &decls);
+        let axr = axiom_reification_index(ds, ids, &pred_ids);
+        let axioms = pred_ids
+            .iter()
+            .flat_map(|&p| ds.get_triples_with_predicate(p).collect::<Vec<_>>())
+            .filter_map(|t| extract_axiom(ds, ids, &decls, &axr, &t).unwrap())
+            .collect();
+        (axioms, axr.examined())
+    }
+
+    fn sub_class_of_annotations(axioms: &[Axiom]) -> Vec<&Vec<Annotation>> {
+        axioms
+            .iter()
+            .filter_map(|a| match a {
+                Axiom::AxiomClassAxiom(ClassAxiom::SubClassOf(anns, _, _)) => Some(anns),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Regression test for #831: the axiom-annotation lookup scanned every
+    /// `owl:annotatedSource` reification of a triple's subject, so one class
+    /// with `n` annotated `rdfs:subClassOf` axioms examined `n * n`
+    /// candidates. The work must be linear in the `owl:Axiom` nodes: each
+    /// indexed once, plus each lookup hit.
+    #[test]
+    fn axiom_annotation_lookup_work_is_linear_in_axiom_reifications() {
+        let n = 20;
+        let mut ds = Datastore::new(1_000);
+        let ids = WellKnownIds::new(&mut ds.resources);
+        let comment = iri(&mut ds, RDFS_COMMENT_IRI);
+        add(
+            &mut ds,
+            comment,
+            ids.rdf_type_id,
+            ids.owl_annotation_property_id,
+        );
+        let class = iri(&mut ds, "http://example.org/C");
+        for i in 0..n {
+            let parent = iri(&mut ds, &format!("http://example.org/D{i}"));
+            add(&mut ds, class, ids.rdfs_sub_class_of_id, parent);
+            let axiom = reify_axiom(&mut ds, &ids, (class, ids.rdfs_sub_class_of_id, parent));
+            let why = lit(&mut ds, format!("because {i}"));
+            add(&mut ds, axiom, comment, why);
+        }
+
+        let (axioms, examined) = extract_all_with_work(&ds, &ids);
+
+        let anns = sub_class_of_annotations(&axioms);
+        assert_eq!(anns.len(), n);
+        assert!(
+            anns.iter().all(|a| a.len() == 1),
+            "each subClassOf carries exactly its own axiom annotation; got {anns:?}"
+        );
+        assert!(
+            examined <= 2 * n,
+            "expected at most {} candidates (linear in the owl:Axiom nodes), examined {examined}",
+            2 * n
+        );
+    }
+
+    /// Regression test for #831: Gene-Ontology-shaped input, where every
+    /// `owl:Axiom` reification is on an annotation triple (synonyms,
+    /// definitions), which never produces an axiom. Looking up the axiom
+    /// annotations of the class's `rdfs:subClassOf` triple must examine none
+    /// of them.
+    #[test]
+    fn axiom_annotation_lookup_ignores_reifications_of_annotation_triples() {
+        let n = 20;
+        let mut ds = Datastore::new(1_000);
+        let ids = WellKnownIds::new(&mut ds.resources);
+        let label = iri(&mut ds, RDFS_LABEL_IRI);
+        let xref = iri(&mut ds, HAS_DB_XREF_IRI);
+        for p in [label, xref] {
+            add(&mut ds, p, ids.rdf_type_id, ids.owl_annotation_property_id);
+        }
+        let class = iri(&mut ds, "http://purl.obolibrary.org/obo/GO_0000001");
+        let parent = iri(&mut ds, "http://purl.obolibrary.org/obo/GO_0000002");
+        add(&mut ds, class, ids.rdfs_sub_class_of_id, parent);
+        for i in 0..n {
+            let value = lit(&mut ds, format!("synonym {i}"));
+            add(&mut ds, class, label, value);
+            let axiom = reify_axiom(&mut ds, &ids, (class, label, value));
+            let xref_value = lit(&mut ds, format!("GOC:{i}"));
+            add(&mut ds, axiom, xref, xref_value);
+        }
+
+        let (axioms, examined) = extract_all_with_work(&ds, &ids);
+
+        let anns = sub_class_of_annotations(&axioms);
+        assert_eq!(anns.len(), 1);
+        assert!(anns[0].is_empty(), "the subClassOf triple is not reified");
+        assert_eq!(
+            examined, 0,
+            "no owl:Axiom node reifies an axiom-producing triple, so none should be examined"
+        );
     }
 }
