@@ -125,10 +125,4 @@ impl ReificationIndex {
     ) -> &HashMap<(GraphElementId, GraphElementId, GraphElementId), Vec<GraphElementId>> {
         &self.reifications
     }
-
-    /// Red-phase helper for #831: records `n` nodes examined by a scan
-    /// outside the index.
-    pub(crate) fn note_examined(&self, n: usize) {
-        self.examined.set(self.examined.get() + n);
-    }
 }

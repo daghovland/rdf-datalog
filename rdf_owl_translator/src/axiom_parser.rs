@@ -91,32 +91,14 @@ pub(crate) fn axiom_reification_index(
 
 /// Get any axiom annotations for a triple (Table 17 in the spec).
 fn get_axiom_annotations(
-    datastore: &Datastore,
-    ids: &WellKnownIds,
     decls: &OntologyDeclarations,
     axiom_reifications: &ReificationIndex,
     triple: &Triple,
 ) -> Vec<Annotation> {
-    datastore
-        .get_triples_with_object_predicate(triple.subject, ids.owl_annotated_source_id)
-        .filter(|src_tr| {
-            axiom_reifications.note_examined(1);
-            let ax = src_tr.subject;
-            datastore.contains_triple(&Triple {
-                subject: ax,
-                predicate: ids.rdf_type_id,
-                obj: ids.owl_axiom_id,
-            }) && datastore.contains_triple(&Triple {
-                subject: ax,
-                predicate: ids.owl_annotated_property_id,
-                obj: triple.predicate,
-            }) && datastore.contains_triple(&Triple {
-                subject: ax,
-                predicate: ids.owl_annotated_target_id,
-                obj: triple.obj,
-            })
-        })
-        .flat_map(|src_tr| decls.get_annotations(src_tr.subject))
+    axiom_reifications
+        .reifications_of(triple.subject, triple.predicate, triple.obj)
+        .iter()
+        .flat_map(|&node| decls.get_annotations(node))
         .collect()
 }
 
@@ -139,7 +121,7 @@ pub(crate) fn extract_axiom(
     triple: &Triple,
 ) -> Result<Option<Axiom>, TranslatorError> {
     let res = &datastore.resources;
-    let axiom_anns = get_axiom_annotations(datastore, ids, decls, axiom_reifications, triple);
+    let axiom_anns = get_axiom_annotations(decls, axiom_reifications, triple);
 
     Ok(match triple.predicate {
         // ── rdf:type ────────────────────────────────────────────────────────
