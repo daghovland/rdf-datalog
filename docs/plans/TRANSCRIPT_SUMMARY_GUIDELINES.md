@@ -17,8 +17,8 @@ automation — trust the agent that just finished a PR to write its own
 summary, and build the infrastructure (this doc, strengthened SHACL shapes,
 generalized test/CI wiring) that makes a hand-authored summary trustworthy.
 Nothing here reads a transcript file; it's written by the same agent that
-did the work, from its own live session context, immediately after
-finishing.
+did the work, immediately after finishing, as a short account of the PR's
+background: what problem it solves and why it was solved this way.
 
 ## When to write one
 
@@ -44,7 +44,8 @@ or
 (both real, worked examples — read one end-to-end before writing your
 first). At minimum, one `agp:TranscriptSummary` with:
 
-- **`agp:summaryText`** — the distilled reasoning, in prose. **30–4000
+- **`agp:summaryText`** — the PR's background in prose: what problem it
+  solves, the design choices made, and the alternatives rejected. **30–4000
   characters** (enforced by `agp:TranscriptSummaryRequiredFieldsShape` in
   `backlog/ontology/agentprov-shapes.ttl`, added for #334). That range is
   calibrated against the three real summaries already in `pr-300.ttl`
