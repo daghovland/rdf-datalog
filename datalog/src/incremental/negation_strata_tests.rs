@@ -221,7 +221,6 @@ fn check_869(with_constraint: bool) {
 
 /// The plain two-rule version from the issue: stale `B(x)` must go.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_869_delete_flag_retracts_stale_b() {
     check_869(false);
 }
@@ -229,7 +228,6 @@ fn test_869_delete_flag_retracts_stale_b() {
 /// The issue's second rule set: with `false :- A, B` the delete must not
 /// report a contradiction (it was HTTP 500 at the endpoint).
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_869_delete_flag_with_constraint_succeeds() {
     check_869(true);
 }
@@ -241,7 +239,6 @@ fn test_869_delete_flag_with_constraint_succeeds() {
 /// materialisation is consistent, so the insert must not report the
 /// contradiction that the stale `B(x)` would cause.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_insert_falsifying_not_with_constraint_no_spurious_contradiction() {
     let mut w = World::new();
     let rules = vec![
@@ -270,7 +267,6 @@ fn test_insert_falsifying_not_with_constraint_no_spurious_contradiction() {
 /// Same as above, but `A` is derived in a lower stratum from an inserted
 /// base fact, so the constraint and the stale fact sit in a higher stratum.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_insert_deriving_falsifier_in_lower_stratum_no_spurious_contradiction() {
     let mut w = World::new();
     let rules = vec![
@@ -303,7 +299,6 @@ fn test_insert_deriving_falsifier_in_lower_stratum_no_spurious_contradiction() {
 /// flips polarity at every stratum boundary: deleting `F` adds `A`, which
 /// removes `B`, which adds `C` and then `D`. Inserting `F` again reverses it.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_three_strata_chain_delete_then_insert() {
     let mut w = World::new();
     let rules = vec![
@@ -354,7 +349,6 @@ fn test_three_strata_chain_delete_then_insert() {
 /// Retracting `G :- H` removes `G`, which makes `A :- S, NOT G` fire, which
 /// must in turn retract `B :- S, NOT A`.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_rule_deletion_flipping_negation_retracts_higher_stratum() {
     let mut w = World::new();
     let g_rule = rule(w.cls("G", "?x"), vec![pos(w.cls("H", "?x"))]);
@@ -391,7 +385,6 @@ fn test_rule_deletion_flipping_negation_retracts_higher_stratum() {
 /// `A(x)` is both asserted and derived from `Seed(x)`. Deleting `Seed(x)`
 /// must keep the asserted `A(x)`.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_delete_support_keeps_fact_that_is_also_asserted() {
     let mut w = World::new();
     let rules = vec![rule(w.cls("A", "?x"), vec![pos(w.cls("Seed", "?x"))])];
@@ -415,7 +408,6 @@ fn test_delete_support_keeps_fact_that_is_also_asserted() {
 /// it, because it is now a base fact. Fails even through the fallback,
 /// because the insert leaves the quad marked as derived.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn test_insert_of_already_derived_fact_makes_it_a_base_fact() {
     let mut w = World::new();
     let rules = vec![rule(w.cls("A", "?x"), vec![pos(w.cls("Seed", "?x"))])];
@@ -438,6 +430,32 @@ fn test_insert_of_already_derived_fact_makes_it_a_base_fact() {
     assert_eq!(
         snapshot(&ds),
         fresh(&rules, &w.ds, &[a].into_iter().collect()).unwrap()
+    );
+}
+
+// ── Scenario: negation tracking survives a rebuild ───────────────────────────
+
+/// `rebuild_from_base` (and the deletion fallback) used to reset each
+/// program's `DerivedFromIndex` with `Default::default()`, which forgot the
+/// set of rules with a `NOT` atom. Negation invalidation then found nothing
+/// from that point on, so an insert falsifying a `NOT` left stale facts.
+#[test]
+fn test_negation_invalidation_still_works_after_rebuild_from_base() {
+    let mut w = World::new();
+    let rules = rules_869(&mut w, false);
+    let seed = w.fact_cls("Seed", "x");
+    let flag = w.fact_cls("Flag", "x");
+
+    let mut ds = w.ds.clone();
+    ds.named_graphs.add_quad(seed);
+    let mut r = IncrementalReasoner::new(rules.clone(), &mut ds).unwrap();
+    r.rebuild_from_base(&mut ds).unwrap();
+
+    r.apply_insertions(&mut ds, &[flag]).unwrap();
+    assert_eq!(
+        snapshot(&ds),
+        fresh(&rules, &w.ds, &[seed, flag].into_iter().collect()).unwrap(),
+        "Flag(x) removes A(x), which brings back B(x)"
     );
 }
 
@@ -843,7 +861,6 @@ fn all_cases() -> Vec<Case> {
 /// Hand-written sequences: incremental maintenance must agree with fresh
 /// materialisation after every step.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn differential_hand_written_sequences_match_fresh_materialisation() {
     for case in all_cases() {
         for (i, (initial, ops)) in case.sequences.iter().enumerate() {
@@ -863,7 +880,6 @@ fn differential_hand_written_sequences_match_fresh_materialisation() {
 
 /// Pseudo-random sequences over each program's universe of base facts.
 #[test]
-#[ignore = "fails before the fix for https://github.com/daghovland/rdf-datalog/issues/869"]
 fn differential_random_sequences_match_fresh_materialisation() {
     for case in all_cases() {
         for seed in 0..40u64 {
