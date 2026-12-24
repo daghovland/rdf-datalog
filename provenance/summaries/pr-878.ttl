@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:878 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_endpoint: keep rejected SPARQL updates out of the changelog (#877)" ;
+    bl:number 878 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:877 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr878 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:877 ;
+    prov:startedAtTime "2026-12-24T09:47:28Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-24T10:03:56Z"^^xsd:dateTime .
+
+session:pr878Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #877 found that both SPARQL Update routes (/sparql and /{dataset}/update) wrote a request's changelog entries before applying it. When the reasoner rejected the request with 409 (a false :- contradiction or an owl:Nothing instance), the in-memory store was rolled back but the changelog kept the entries. A persistent dataset then replayed the rejected quads on restart, or failed to start on the contradiction. Writing the tests first turned up two more ways the live store and the replayed store could disagree after a rejection. First, a request with an eager CLEAR/DROP (#782) flushes earlier ops mid-request, and neither a later rejection nor the owl:Nothing rollback undid those flushes or the CLEAR. Second, rollback removed any base fact that the rejected request merely re-asserted, because flush_pending_delta listed it as a net insert. The fix appends to the changelog only after the apply and the owl:Nothing check succeed. The append still runs under the store write lock, so commit order matches apply order. If the append fails, the apply is rolled back. A crash between apply and append loses only a request that was never acknowledged, because the store is in memory and the response goes out only after the fsync. The request is made atomic, as SPARQL 1.1 Update section 2.2 recommends. A request containing CLEAR/DROP clones the store first, and on any error or rejection restores the clone and rebuilds the reasoner. The returned AppliedUpdate carries the clone for the handlers' rollback. Re-asserted base facts are no longer counted as net inserts." ;
+    agp:abstractText "Append SPARQL Updates to the changelog only after they are accepted; make requests with eager CLEAR/DROP atomic via a store snapshot." ;
+    agp:decisionPoint session:pr878Decision ;
+    agp:reasoningFor ghpull:878 ;
+    prov:wasGeneratedBy session:pr878 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr878Decision a agp:Decision ;
+    agp:summaryText "Append after the apply succeeds, roll back if the append fails, and undo requests with eager CLEAR/DROP by restoring a store clone taken before the request." ;
+    agp:alternative "Appending a compensating changelog entry after a rejection was rejected: it keeps the rejected entries on disk, and a crash before the compensation is written replays them. A per-step undo journal of base quads was rejected in favour of the snapshot: a journal is cheaper, but needs exact tracking of which CLEARed quads were base facts. The snapshot costs one store clone, only for requests with CLEAR/DROP, and the rollback code is simpler. Leaving whole-request atomicity to a follow-up was rejected, because with append-after-success a partly applied rejected request would leave the live store different from the replayed one." .
