@@ -9,7 +9,7 @@ Contact: hovlanddag@gmail.com
 //! Top-level RDF → OWL translation.
 //! Mirrors `DagSemTools.RdfOwlTranslator.Rdf2Owl`.
 
-use crate::axiom_parser::{axiom_structural_predicate_ids, extract_axiom};
+use crate::axiom_parser::{axiom_predicate_ids, axiom_reification_index, extract_axiom};
 use crate::class_expression_parser::OntologyDeclarations;
 use crate::error::TranslatorError;
 use crate::ingress::WellKnownIds;
@@ -17,7 +17,6 @@ use dag_rdf::IriReference;
 use dag_rdf::datastore::Datastore;
 use ingress::*;
 use owl_ontology::*;
-use std::collections::HashSet;
 
 /// Translate all RDF triples in `datastore` into an OWL 2 `OntologyDocument`.
 ///
@@ -54,18 +53,22 @@ fn extract_axioms_indexed(
     ids: &WellKnownIds,
     decls: &OntologyDeclarations,
 ) -> Result<Vec<Axiom>, TranslatorError> {
-    let mut pred_ids: HashSet<_> = axiom_structural_predicate_ids(ids).into_iter().collect();
-    pred_ids.extend(decls.object_property_expressions.keys().copied());
-    pred_ids.extend(decls.data_property_expressions.keys().copied());
+    let pred_ids = axiom_predicate_ids(ids, decls);
+    let axiom_reifications = axiom_reification_index(datastore, ids, &pred_ids);
 
     let mut axioms = Vec::new();
-    for pred_id in pred_ids {
+    for &pred_id in &pred_ids {
         for triple in datastore.get_triples_with_predicate(pred_id) {
-            if let Some(axiom) = extract_axiom(datastore, ids, decls, &triple)? {
+            if let Some(axiom) = extract_axiom(datastore, ids, decls, &axiom_reifications, &triple)?
+            {
                 axioms.push(axiom);
             }
         }
     }
+    log::debug!(
+        "extract_axioms_indexed: {} axiom reification candidates examined",
+        axiom_reifications.examined()
+    );
     Ok(axioms)
 }
 

@@ -28,7 +28,10 @@ how the time was attributed are in the
 
 ## Fix
 
-`MetaAnnotationIndex` (in `class_expression_parser.rs`) is built once at the start of
+The meta-annotation index (originally `MetaAnnotationIndex` in `class_expression_parser.rs`;
+since [#831](https://github.com/daghovland/rdf-datalog/issues/831) the shared
+`ReificationIndex` in `reification_index.rs`, built by `meta_annotation_index`, which also
+backs the `owl:Axiom` axiom-annotation lookup) is built once at the start of
 `build_annotations_with_stats`:
 
 - It reads the `(r rdf:type owl:Annotation)` triples once (one object+predicate index

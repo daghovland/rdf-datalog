@@ -19,6 +19,7 @@ mod axiom_parser;
 mod class_expression_parser;
 pub mod error;
 pub mod ingress;
+mod reification_index;
 mod translator;
 
 pub use error::TranslatorError;
