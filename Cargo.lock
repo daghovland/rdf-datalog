@@ -2405,39 +2405,39 @@ dependencies = [
 
 [[package]]
 name = "oxrdf"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08037a3c3cf580d065caec6a864cf97f51be219862d95c691a48c7543406d675"
+checksum = "f3a1681aaa613089987db2e2c0c8b7bc1737030f08ebe9c6df9669427f53d9d1"
 dependencies = [
  "oxilangtag",
  "oxiri 0.2.11",
- "rand 0.9.4",
+ "rand 0.10.5",
  "thiserror",
 ]
 
 [[package]]
 name = "oxrdfxml"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b69a81d41e2ee7d0d296980e6e44d3d2282f558cd82a8b3b4988c2eb06a6e07d"
+checksum = "93567f2369bcdead8aed39e0607546d5a113bc88d0203cf9f8446bf0fddd2b20"
 dependencies = [
  "oxilangtag",
  "oxiri 0.2.11",
- "oxrdf 0.3.5",
- "quick-xml 0.37.5",
+ "oxrdf 0.3.6",
+ "quick-xml 0.42.0",
  "thiserror",
 ]
 
 [[package]]
 name = "oxttl"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2f5a5c0e82734bb66c9e2a82839bafca5cc129531c51b92f428a4f43405793d"
+checksum = "3acab3e0e26d4b8d7be38711d45be935491db9592386422179033188d2766221"
 dependencies = [
  "memchr",
  "oxilangtag",
  "oxiri 0.2.11",
- "oxrdf 0.3.5",
+ "oxrdf 0.3.6",
  "thiserror",
 ]
 
@@ -2745,21 +2745,21 @@ checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 
 [[package]]
 name = "quick-xml"
-version = "0.37.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
-dependencies = [
- "memchr",
-]
-
-[[package]]
-name = "quick-xml"
 version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
  "serde",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -2967,7 +2967,7 @@ dependencies = [
  "dag-rdf",
  "ingress",
  "oxrdf 0.2.4",
- "oxrdf 0.3.5",
+ "oxrdf 0.3.6",
  "rdf-canon",
 ]
 
@@ -4347,7 +4347,7 @@ version = "0.1.0"
 dependencies = [
  "dag-rdf",
  "log",
- "oxrdf 0.3.5",
+ "oxrdf 0.3.6",
  "oxrdfxml",
  "oxttl",
 ]
