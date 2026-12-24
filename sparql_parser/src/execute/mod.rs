@@ -44,7 +44,10 @@ use aggregates::{
 #[cfg(test)]
 use components::pattern_repeats_variable;
 use components::{eval_components, eval_components_budgeted};
-use dag_rdf::{Datastore, GraphElement, GraphElementId, RdfLiteral, DEFAULT_GRAPH_ELEMENT_ID};
+use dag_rdf::{
+    Datastore, GraphElement, GraphElementId, RdfLiteral, RdfResource, DEFAULT_GRAPH_ELEMENT_ID,
+    UNION_GRAPH_IRI,
+};
 use expressions::{bind_template_term, eval_expression_value_inner};
 use functions::{graph_element_to_string, literal_to_f64};
 use ingress::{
@@ -879,6 +882,22 @@ type PartialSub = HashMap<String, PartialSubValue>;
 pub(crate) enum ActiveGraph {
     Fixed(GraphElementId),
     Variable(String),
+    /// Scan every graph in the store, including the real default graph's
+    /// own (id-0) triples, as if they were all one graph — requested via
+    /// `FROM <urn:x-arq:UnionGraph>` (issue #834). Carries no variable
+    /// name: unlike `Variable`, nothing is bound to a solution variable
+    /// for the graph a match came from.
+    ///
+    /// Design choice (documented, not left implicit — see the issue): the
+    /// scan includes the default graph's own triples rather than only the
+    /// named graphs (Fuseki/ARQ's stricter framing would exclude them).
+    /// This matches what the underlying `quads_matching(None, ..)` scan
+    /// already does for free (id-0 quads live in the same `named_graphs`
+    /// `QuadTable` as every other graph) and matches this codebase's
+    /// existing `graph=union` SHACL validation convention
+    /// (`sparql_endpoint::shacl_endpoint`), which also validates across
+    /// the whole store with no graph filter.
+    Union,
 }
 
 /// Bundles the three pieces of evaluation state threaded through nearly
@@ -927,12 +946,33 @@ impl<'a> EvalCtx<'a> {
 fn dataset_active_graph(dataset: &[DatasetClause], datastore: &Datastore) -> ActiveGraph {
     for clause in dataset {
         if let DatasetClause::Default(gel) = clause {
+            // Check the ARQ-compatible pseudo-graph IRI *before* the
+            // `resource_map` interning lookup below: `UNION_GRAPH_IRI`
+            // will essentially never be an interned real graph (nothing
+            // ever asserts a graph actually named `urn:x-arq:UnionGraph`),
+            // so checking after the lookup would silently fall through to
+            // "no match" and no-op the whole feature instead of enabling
+            // union mode. See issue #834.
+            if is_union_graph_iri(gel) {
+                return ActiveGraph::Union;
+            }
             if let Some(&id) = datastore.resources.resource_map.get(gel) {
                 return ActiveGraph::Fixed(id);
             }
         }
     }
     ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID)
+}
+
+/// True if `gel` is the `urn:x-arq:UnionGraph` pseudo-graph IRI (issue
+/// #834). Checked by string value, not by interned id — see
+/// `dataset_active_graph`'s comment on why this must run before the
+/// `resource_map` lookup.
+fn is_union_graph_iri(gel: &GraphElement) -> bool {
+    matches!(
+        gel,
+        GraphElement::NodeOrEdge(RdfResource::Iri(iri)) if iri.0 == UNION_GRAPH_IRI
+    )
 }
 
 /// Collect all BGP triple patterns from a component list (for CONSTRUCT WHERE short form).
