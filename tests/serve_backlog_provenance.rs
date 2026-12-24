@@ -38,8 +38,13 @@ Contact: hovlanddag@gmail.com
 
 use dag_rdf::{Datastore, GraphElement};
 use dagalog::{graph_element_display, load_file, run_sparql_query};
+use sparql_endpoint::{Config, serve_on_listener};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -162,6 +167,12 @@ fn script_resolves_expected_data_files() {
             .any(|p| p.contains("provenance/summaries/") && p.ends_with(".ttl")),
         "expected at least one provenance/summaries/*.ttl in {joined:?}"
     );
+    assert!(
+        joined
+            .iter()
+            .any(|p| p.contains("backlog/decisions/") && p.ends_with(".ttl")),
+        "expected at least one backlog/decisions/*.ttl (the decision log, #856) in {joined:?}"
+    );
 }
 
 /// Loading exactly the file list the script resolves must produce a sane
@@ -239,5 +250,95 @@ fn cross_file_join_pr_and_provenance_works() {
             .iter()
             .map(|row| display(row, "summaryText"))
             .collect::<Vec<_>>()
+    );
+}
+
+/// Sends one HTTP/1.1 GET over a plain `TcpStream` (`Connection: close`)
+/// and returns `(status, headers, body)`. The root crate has no HTTP client
+/// dependency, and a single request/response pair needs none.
+fn http_get(addr: SocketAddr, path: &str, accept: &str) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).expect("connect to test server");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: {accept}\r\nConnection: close\r\n\r\n"
+    )
+    .expect("write request");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read response");
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .unwrap_or((response.as_str(), ""));
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("malformed status line in response: {head}"));
+    (status, head.to_string(), body.to_string())
+}
+
+fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+    })
+}
+
+/// Decision IRIs (`https://dagalog.no/id/decision/<N>`, #844) must
+/// dereference against the dataset the script serves: `GET
+/// /id/decision/1` 303-redirects to `/describe?uri=...`, and that returns
+/// the decision's own triples (issue
+/// [#856](https://github.com/daghovland/rdf-datalog/issues/856)).
+///
+/// Starts a real `sparql_endpoint` server on a loopback port, loaded with
+/// exactly the files `serve-backlog.sh --print-data-args` resolves.
+/// `base_iri` is set to `https://dagalog.no` here, because `/id/*` builds
+/// the resource IRI from it and the decision IRIs are minted under that
+/// host. Neither `serve-backlog.sh` nor the production compose file passes
+/// `--base-iri` yet, so there `/id/decision/<N>` resolves to
+/// `http://localhost:3030/id/decision/<N>`, which is unknown; that is
+/// tracked in [#867](https://github.com/daghovland/rdf-datalog/issues/867).
+#[test]
+fn decision_iri_dereferences_via_id_redirect() {
+    let ds = load(&script_data_args());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .expect("bind loopback listener");
+    let addr = listener.local_addr().expect("local_addr");
+    let config = Config {
+        bind_addr: addr,
+        base_iri: "https://dagalog.no".to_string(),
+        read_only: true,
+        ..Default::default()
+    };
+    let store = Arc::new(RwLock::new(ds));
+    runtime.spawn(async move {
+        serve_on_listener(store, config, listener)
+            .await
+            .expect("test server failed");
+    });
+
+    let (status, head, _) = http_get(addr, "/id/decision/1", "text/turtle");
+    assert_eq!(status, 303, "expected 303 from /id/decision/1, got: {head}");
+    let location = header_value(&head, "location")
+        .unwrap_or_else(|| panic!("303 without Location header: {head}"))
+        .to_string();
+    assert_eq!(
+        location,
+        "/describe?uri=https%3A%2F%2Fdagalog.no%2Fid%2Fdecision%2F1"
+    );
+
+    let (status, head, body) = http_get(addr, &location, "text/turtle");
+    assert_eq!(
+        status, 200,
+        "expected 200 describing decision 1, got: {head}\n{body}"
+    );
+    assert!(
+        body.contains("This repository keeps a decision log"),
+        "expected decision 1's bl:decisionText in the /describe response, got:\n{body}"
     );
 }

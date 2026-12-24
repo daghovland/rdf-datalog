@@ -2,7 +2,7 @@
 # scripts/regenerate-production-dataset.sh (issue #565:
 # https://github.com/daghovland/rdf-datalog/issues/565) -- rebuilds the
 # production data/dataset.ttl from the backlog ontology + a freshly
-# regenerated snapshot + provenance summaries, then restarts the dagalog
+# regenerated snapshot + provenance summaries + decision log, then restarts the dagalog
 # container so it picks up the new file.
 #
 # NOT installed automatically -- this is a deliberate operational rollout
