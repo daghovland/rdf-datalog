@@ -347,6 +347,15 @@ pub async fn dataset_update_post(
             }
             StatusCode::OK.into_response()
         }
+        // A genuine Contradiction is a rejected client update that has
+        // already been rolled back, reported as 409 like `/sparql` does
+        // (see `query.rs`), not as a server error. This was the HTTP 500 in
+        // https://github.com/daghovland/rdf-datalog/issues/869.
+        Err(sparql_update::UpdateError::Contradiction(msg)) => (
+            StatusCode::CONFLICT,
+            format!("Transaction rejected: {msg}\n"),
+        )
+            .into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Update execution error: {e}"),

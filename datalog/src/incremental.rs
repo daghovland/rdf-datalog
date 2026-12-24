@@ -6,17 +6,25 @@ You should have received a copy of the GNU General Public License along with thi
 Contact: hovlanddag@gmail.com
 */
 
-//! BF (Backward-Forward) incremental maintenance of a materialised Datalog closure.
+//! Incremental maintenance of a materialised, stratified Datalog closure
+//! under base-fact insertions and deletions and rule retraction.
 //!
-//! The two-phase algorithm:
-//! 1. **Backward phase** — BFS through the `DerivedFromIndex` reverse graph to compute the
-//!    *possibly-deleted* set PD: every derived fact whose derivation chain passes through at
-//!    least one deleted base fact.
-//! 2. **Forward phase** — remove PD from the closure, then re-run semi-naive materialisation.
-//!    Facts in PD that are still derivable from surviving base facts will be re-derived.
+//! Every update goes through one routine, `IncrementalReasoner::maintain`,
+//! which walks the strata in order and carries the net change (facts newly
+//! present, facts newly absent) upward. Within a stratum it is DRed:
+//! overdelete every fact whose derivation lost a positive witness, used a
+//! retracted rule, or relied on a `NOT` that a new fact now falsifies,
+//! cascade through positive witnesses, then rederive. Negation is why the
+//! strata must be walked in order: a deletion in one stratum can cause an
+//! insertion in the next, which causes a deletion in the one after that.
+//! See [#869](https://github.com/daghovland/rdf-datalog/issues/869).
 //!
-//! A tipping-point guard falls back to full re-materialisation when |PD|/|derived| > 25%,
-//! avoiding pathological cases where incremental maintenance is more expensive than a rebuild.
+//! A tipping-point guard sends a deletion to full re-materialisation when
+//! the possibly-deleted set exceeds 25% of the derived facts.
+//!
+//! [#719](https://github.com/daghovland/rdf-datalog/issues/719) tracks
+//! replacing the per-stratum DRed step (and its persistent derivation index)
+//! with the Backward/Forward algorithm.
 //!
 //! Related issue: [#109](https://github.com/daghovland/rdf-datalog/issues/109),
 //! part of epic [#83](https://github.com/daghovland/rdf-datalog/issues/83).
@@ -30,8 +38,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// Tipping-point: if |PD|/|derived| > this fraction, fall back to full re-materialisation.
 const FALLBACK_THRESHOLD: f64 = 0.25;
 
-/// Incremental reasoner implementing the BF algorithm for maintaining a materialised
-/// Datalog closure under base-fact insertions and deletions.
+/// Incremental reasoner maintaining a materialised, stratified Datalog closure
+/// under base-fact insertions and deletions and rule retraction.
 ///
 /// The reasoner is initialised by materialising from scratch (with derivation tracking).
 /// Subsequent updates are applied via [`Self::apply_deletions`] and [`Self::apply_insertions`].
@@ -57,6 +65,13 @@ pub struct IncrementalReasoner {
     /// `--cfg test`, which does not happen when `datalog` is pulled in as a
     /// dependency of another crate's test binary.
     pub(crate) fallback_count: usize,
+    /// The tipping-point fraction above which a deletion falls back to full
+    /// re-materialisation. Always [`FALLBACK_THRESHOLD`] outside tests;
+    /// the differential tests for
+    /// [#869](https://github.com/daghovland/rdf-datalog/issues/869) set it
+    /// to infinity so tiny programs exercise the incremental path instead
+    /// of passing trivially through the (correct-by-construction) fallback.
+    pub(crate) fallback_threshold: f64,
 }
 
 impl IncrementalReasoner {
@@ -82,6 +97,7 @@ impl IncrementalReasoner {
         Ok(IncrementalReasoner {
             programs,
             fallback_count: 0,
+            fallback_threshold: FALLBACK_THRESHOLD,
         })
     }
 
@@ -92,17 +108,29 @@ impl IncrementalReasoner {
         self.fallback_count
     }
 
-    /// Apply a batch of base-fact deletions using the BF algorithm.
+    /// Apply a batch of base-fact deletions.
     ///
-    /// Returns the number of derived facts removed from the closure.
+    /// Removes `deletes` from `base` (each one that is still present; callers
+    /// such as `sparql_endpoint` may already have removed them) and maintains
+    /// the closure stratum by stratum via `maintain`: derived facts that
+    /// lose their support are retracted, facts whose `NOT` atom has become
+    /// true are derived, and facts in higher strata whose `NOT` atom those
+    /// new facts falsify are retracted in turn. See
+    /// [#869](https://github.com/daghovland/rdf-datalog/issues/869).
     ///
-    /// Returns `Err(ReasoningError::Contradiction)` if re-derivation after the
-    /// deletion produces a genuine inconsistency (e.g. a negated body atom that
-    /// is only satisfied once the deleted fact is gone) — see
-    /// [#301](https://github.com/daghovland/rdf-datalog/issues/301). On error,
-    /// `base` and `self` may be left with the delete already applied and a
-    /// partially-rebuilt closure; callers should recover via
-    /// [`Self::rebuild_from_base`] rather than trust the partial state.
+    /// Returns the number of derived facts removed from the closure (not
+    /// counting `deletes` themselves).
+    ///
+    /// Returns `Err(ReasoningError::Contradiction)` if the state after the
+    /// deletion is genuinely inconsistent (e.g. a constraint guarded by a
+    /// `NOT` that only holds once the deleted fact is gone), see
+    /// [#301](https://github.com/daghovland/rdf-datalog/issues/301). On the
+    /// incremental path, `base` and `self` are then restored to exactly their
+    /// pre-call state through an undo log
+    /// ([#320](https://github.com/daghovland/rdf-datalog/issues/320)). When
+    /// the deletion is large enough to take the full-rematerialisation
+    /// fallback, the error leaves a partially rebuilt closure instead, and
+    /// callers should recover via [`Self::rebuild_from_base`].
     pub fn apply_deletions(
         &mut self,
         base: &mut Datastore,
@@ -112,31 +140,47 @@ impl IncrementalReasoner {
             return Ok(0);
         }
 
-        // --- Backward phase ---
-        let pd = self.backward_phase(deletes);
-
         // --- Tipping-point check ---
-        let total_derived: usize = self
-            .programs
-            .iter()
-            .map(|p| p.derived_from.iter().count())
-            .sum();
-        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > FALLBACK_THRESHOLD {
+        let reverse = self.build_reverse_index();
+        let pd = positive_cascade(&reverse, base, deletes.iter().copied(), false);
+        if self.exceeds_fallback_threshold(pd.len()) {
             // PD is large relative to the closure: full rebuild is cheaper.
             return self.full_rematerialise(base, deletes);
         }
 
-        // --- Remove deleted base facts ---
+        let mut undo = UndoLog::default();
+        let mut delta = Delta::default();
         for q in deletes {
-            base.named_graphs.remove_quad(*q);
+            if base.named_graphs.contains(q) {
+                let extensional = base.named_graphs.is_extensional(q);
+                base.named_graphs.remove_quad(*q);
+                undo.push(UndoOp::Removed {
+                    quad: *q,
+                    extensional,
+                });
+            }
+            delta.removed.insert(*q);
         }
 
-        // --- Forward phase ---
-        self.forward_phase(base, pd, deletes)
+        match self.maintain(base, delta, &[], Some(reverse), &mut undo) {
+            Ok(delta) => {
+                let deleted: HashSet<&Quad> = deletes.iter().collect();
+                Ok(delta
+                    .removed
+                    .iter()
+                    .filter(|q| !deleted.contains(q))
+                    .count())
+            }
+            Err(e) => {
+                undo.rollback(&mut self.programs, base);
+                Err(e)
+            }
+        }
     }
 
-    /// Apply a batch of TBox (rule/axiom) retractions using the BF algorithm,
-    /// seeded from rule removal rather than base-fact removal.
+    /// Apply a batch of TBox (rule/axiom) retractions, maintained the same
+    /// way as [`Self::apply_deletions`] but seeded from the retracted rules'
+    /// derivations rather than from removed base facts.
     ///
     /// The ABox-shaped counterpart to [`Self::apply_deletions`]. Typical
     /// caller flow: `owl_ontology::Ontology::remove_axiom` drops the axiom
@@ -149,7 +193,7 @@ impl IncrementalReasoner {
     /// longer produced by *any* surviving axiom. `owl2rl2datalog::owl2datalog`
     /// deduplicates its output, so one compiled `Rule` can be shared by
     /// several axioms; passing a still-justified rule disables it with no way
-    /// back (the forward phase only re-derives via surviving, enabled rules),
+    /// back (rederivation only uses surviving, enabled rules),
     /// permanently and wrongly losing facts justified by the other axiom. See
     /// `owl2rl2datalog::axiom2datalog`'s doc comment for how a caller
     /// should compute this (the `datalog` crate has no dependency on
@@ -191,26 +235,31 @@ impl IncrementalReasoner {
             return Ok(0);
         }
 
-        // --- Backward phase ---
-        let pd = self.backward_phase_from_rule_removal(base, &targets);
-
         // --- Tipping-point check ---
-        let total_derived: usize = self
-            .programs
-            .iter()
-            .map(|p| p.derived_from.iter().count())
-            .sum();
-        if total_derived > 0 && pd.len() as f64 / total_derived as f64 > FALLBACK_THRESHOLD {
+        let reverse = self.build_reverse_index();
+        let seeds = self.retracted_rule_seeds(base, &targets);
+        let cascade = positive_cascade(&reverse, base, seeds.iter().copied(), true);
+        if self.exceeds_fallback_threshold(seeds.union(&cascade).count()) {
             return self.full_rematerialise_rules(base, &targets);
         }
 
         // --- Disable the targeted rules so they can't refire ---
+        let mut undo = UndoLog::default();
         for &(program_index, rule_id) in &targets {
             self.programs[program_index].disable_rule(rule_id);
+            undo.push(UndoOp::Disabled {
+                program: program_index,
+                rule_id,
+            });
         }
 
-        // --- Forward phase ---
-        self.forward_phase_rules(base, pd, &targets)
+        match self.maintain(base, Delta::default(), &targets, Some(reverse), &mut undo) {
+            Ok(delta) => Ok(delta.removed.len()),
+            Err(e) => {
+                undo.rollback(&mut self.programs, base);
+                Err(e)
+            }
+        }
     }
 
     /// Add brand-new rules to an already-constructed reasoner, or re-enable
@@ -493,8 +542,8 @@ impl IncrementalReasoner {
     /// tracked `(Quad, Derivation)` entry, truncate `base` back to its
     /// pre-call quad count, drop every freshly-appended program (truncating
     /// `self.programs` back to its pre-call length), then re-disable every
-    /// rule this call reactivated — in that order, mirroring
-    /// [`Self::undo_rule_deletions`].
+    /// rule this call reactivated, in that order. This path only ever
+    /// appends, so it can still use `truncate_to` rather than an `UndoLog`.
     fn undo_rule_insertions(
         &mut self,
         base: &mut Datastore,
@@ -517,237 +566,258 @@ impl IncrementalReasoner {
 
     /// Apply a batch of base-fact insertions.
     ///
-    /// Inserts the quads into the store and re-runs semi-naive evaluation so that
-    /// only quads triggered by the new base facts produce new inferences.
+    /// Adds `inserts` to `base` as extensional (asserted) facts. An insert
+    /// that is already present as a derived fact is promoted to extensional,
+    /// so it survives later loss of its derivation. Callers such as
+    /// `sparql_endpoint` may already have added the quads themselves; that
+    /// is fine, every insert is still treated as new.
     ///
-    /// **Seeds semi-naive with a true delta**, not the whole store: each
-    /// stratum's first iteration only matches rules against `inserts` (plus
-    /// whatever an earlier stratum in this same call derived from them), via
-    /// [`DatalogProgram::materialise_seminaive_tracked_from_facts`] — see
-    /// that method's doc for why this doesn't need a separate "rotate which
-    /// body atom is the delta" step, and [#534](https://github.com/daghovland/rdf-datalog/issues/534)
-    /// for the before/after cost. The delta is passed as an **explicit fact
-    /// list** rather than a `quad_list` position, specifically because some
-    /// callers (`sparql_endpoint`) add `inserts` to `base` themselves before
-    /// calling this method (for their no-reasoner-configured code path) — a
-    /// position-based seed would then see `quad_start == quad_count` (the
-    /// quads already appended) and silently derive nothing. `delta_facts`
-    /// accumulates across the per-stratum loop below: each later stratum
-    /// sees the original `inserts` *plus* every earlier stratum's
-    /// newly-derived output as its own delta, not just its own predecessor's.
+    /// The closure is then maintained stratum by stratum via `maintain`.
+    /// For a stratum that no change touches negatively, this is a
+    /// semi-naive run seeded with the **true delta** (the inserts plus what
+    /// lower strata derived from them in this call), not the whole store,
+    /// see [#534](https://github.com/daghovland/rdf-datalog/issues/534).
+    /// A stratum with a `NOT` atom that a new fact falsifies first retracts
+    /// the derivations that relied on it ([#679](https://github.com/daghovland/rdf-datalog/issues/679)),
+    /// and only then derives, so a `false :-` constraint never sees those
+    /// stale facts ([#869](https://github.com/daghovland/rdf-datalog/issues/869)).
     ///
-    /// Returns `Err(ReasoningError::Contradiction)` on a genuine, correctly-derived
-    /// inconsistency instead of panicking — see
-    /// [#301](https://github.com/daghovland/rdf-datalog/issues/301). Unlike the
-    /// original implementation, **on error `base` and `self` are restored to
-    /// exactly their pre-call state** via a cheap undo-log rollback (see
-    /// `undo_insertions`) — no full rebuild is performed. Because
-    /// [`dag_rdf::QuadTable::add_quad`]/`add_intensional_quad` only ever
-    /// *append*, "everything this call added" is exactly the quad-list
-    /// suffix appended since entry, and every genuinely-new `derived_from`
-    /// entry recorded this call is tracked in a buffer and can be
-    /// `unrecord`ed precisely. This makes rollback cost proportional to
-    /// *this call's own delta*, not the whole closure — see
-    /// [#320](https://github.com/daghovland/rdf-datalog/issues/320).
-    /// [`Self::rebuild_from_base`] remains available as a slower fallback
-    /// (e.g. if a caller wants to double-check soundness after a rollback).
-    ///
-    /// **Negation invalidation (see [#679](https://github.com/daghovland/rdf-datalog/issues/679)):**
-    /// after the positive forward-chaining pass above, any fact newly present
-    /// — an original insert, or something derived from one, at any point in
-    /// this call — may falsify a `NOT` body atom of some derivation recorded
-    /// *before* this call (or earlier in this same call). Such derivations
-    /// are stale and must be retracted, not just left alongside the new
-    /// facts. `retract_negation_invalidated` finds and removes them,
-    /// cascades to anything that positively depended on a removed fact (via
-    /// the same reverse-witness machinery [`Self::apply_deletions`] uses),
-    /// and re-derives whatever is still provable, repeating until no further
-    /// negation invalidation is found (bounded, since negation only ever
-    /// points to a strictly lower stratum under stratification).
-    ///
-    /// Unlike the positive phase above, this second phase is **not**
-    /// undone by `undo_insertions` on error: it uses
-    /// [`dag_rdf::QuadTable::remove_quad`] (swap-based), which breaks the
-    /// append-only invariant `undo_insertions`'s `truncate_to` rollback
-    /// depends on. A `Contradiction` raised during this phase therefore
-    /// leaves `base`/`self` in the same "safe to recover via
-    /// [`Self::rebuild_from_base`]" state [`Self::apply_deletions`] already
-    /// documents for its own forward phase — not the exact-rollback
-    /// guarantee the positive-phase-only case above gives.
+    /// Returns `Err(ReasoningError::Contradiction)` on a genuine
+    /// inconsistency, see [#301](https://github.com/daghovland/rdf-datalog/issues/301).
+    /// `base` and `self` are then restored to exactly their pre-call state
+    /// through an undo log whose cost is proportional to this call's own
+    /// changes, not the whole closure
+    /// ([#320](https://github.com/daghovland/rdf-datalog/issues/320)).
     pub fn apply_insertions(
         &mut self,
         base: &mut Datastore,
         inserts: &[Quad],
     ) -> Result<(), ReasoningError> {
-        let quad_start = base.named_graphs.quad_count;
+        let mut undo = UndoLog::default();
+        let mut delta = Delta::default();
         for q in inserts {
-            base.named_graphs.add_quad(*q);
-        }
-        // Re-run semi-naive; already-present derived facts are skipped by the dedup
-        // check in `add_intensional_quad`, so only genuinely new inferences are added.
-        // Track every genuinely new derivation entry per program so a
-        // contradiction can be undone exactly, without a full rebuild.
-        //
-        // `delta_facts` starts as `inserts` and accumulates each stratum's
-        // own newly-derived output, so the next stratum's delta is "the
-        // original inserts plus everything derived so far this call" — see
-        // this method's doc comment for why the delta must be an explicit
-        // fact list rather than a `quad_list` position here.
-        let mut tracked: Vec<Vec<(Quad, Derivation)>> = Vec::with_capacity(self.programs.len());
-        let mut delta_facts: Vec<Quad> = inserts.to_vec();
-        for program in &mut self.programs {
-            let mut buf = Vec::new();
-            let result =
-                program.materialise_seminaive_tracked_from_facts(base, &mut buf, &delta_facts);
-            delta_facts.extend(buf.iter().map(|(q, _)| *q));
-            tracked.push(buf);
-            if let Err(e) = result {
-                self.undo_insertions(base, quad_start, &tracked);
-                return Err(e);
+            if !base.named_graphs.contains(q) {
+                base.named_graphs.add_quad(*q);
+                undo.push(UndoOp::Added(*q));
+            } else if !base.named_graphs.is_extensional(q) {
+                base.named_graphs.intensional_quads.remove(q);
+                undo.push(UndoOp::Promoted(*q));
             }
+            delta.added.insert(*q);
         }
 
-        self.retract_negation_invalidated(base, &delta_facts)
+        match self.maintain(base, delta, &[], None, &mut undo) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                undo.rollback(&mut self.programs, base);
+                Err(e)
+            }
+        }
     }
 
-    /// Second phase of [`Self::apply_insertions`] — see that method's doc
-    /// comment for the full rationale and the error-handling caveat.
+    /// Maintain the closure after a change, one stratum at a time, in
+    /// stratum order. The shared core of [`Self::apply_insertions`],
+    /// [`Self::apply_deletions`] and [`Self::apply_rule_deletions`].
     ///
-    /// Iterates to a fixpoint: each round finds every derived quad whose
-    /// derivation is falsified by a fact in `check_facts` (via
-    /// [`Self::negation_invalidated_seeds`]), cascades the retraction to
-    /// anything positively depending on it (via [`Self::cascade_pd`]),
-    /// removes the whole set from `base` and every program's `derived_from`
-    /// index, then re-runs full semi-naive materialisation (which may itself
-    /// re-derive some of what was just removed, via a surviving path, or
-    /// produce brand-new facts that in turn falsify a *different* rule's
-    /// `NOT` atom elsewhere — hence the next round checks only what was
-    /// newly derived this round). Stops as soon as a round finds nothing to
-    /// invalidate.
-    fn retract_negation_invalidated(
+    /// `delta` holds the facts that have become present (`added`) or absent
+    /// (`removed`) before the first stratum; `retracted` lists the
+    /// `(program_index, rule_id)` pairs of rules just disabled. Processing
+    /// stratum `k`:
+    ///
+    /// 1. **Overdelete.** Seed with every fact that program `k` derived via a
+    ///    retracted rule, via a positive witness in `delta.removed`, or via a
+    ///    derivation whose `NOT` atom a fact in `delta.added` now matches.
+    ///    Cascade through program `k`'s own positive witnesses (recursion
+    ///    stays within a stratum). Drop program `k`'s derivation records of
+    ///    every overdeleted fact, and remove it from `base` unless it is
+    ///    extensional or still has a derivation in a lower stratum (which is
+    ///    final by now).
+    /// 2. **Rederive.** If something was overdeleted, or a removed fact may
+    ///    make one of program `k`'s `NOT` atoms true or had a derivation in
+    ///    program `k`, rerun program `k` over the whole store. Otherwise,
+    ///    if facts were added, run it seeded with just those. Otherwise
+    ///    skip it.
+    /// 3. **Carry the net change upward.** Quads appended by step 2 count as
+    ///    added, unless they were removed earlier in this call, in which case
+    ///    the two cancel. Quads removed in step 1 count as removed.
+    ///
+    /// Every rule consuming a fact (positively or under `NOT`) sits in the
+    /// same stratum as, or above, every rule that can produce it, so when
+    /// stratum `k` runs, everything below it is final and `k`'s own stale
+    /// facts are gone. A `false :-` rule in stratum `k` therefore only fires
+    /// on a genuine contradiction. Under stratified negation every stratum
+    /// boundary can flip the direction of a change (a deletion below can
+    /// cause an insertion above, which causes a deletion further up), which
+    /// is why insertions and deletions share this one routine rather than
+    /// each handling one direction. See
+    /// [#869](https://github.com/daghovland/rdf-datalog/issues/869).
+    ///
+    /// `reverse` is the witness index from [`Self::build_reverse_index`] if
+    /// the caller already built one; it is built on first use otherwise.
+    /// It stays valid for program `k` until stratum `k` is processed, because
+    /// only processing stratum `k` changes program `k`'s records.
+    ///
+    /// Every change to `base`, to derivation records, and to rule
+    /// enablement is pushed to `undo`. On `Err`, the caller rolls `undo`
+    /// back.
+    fn maintain(
         &mut self,
         base: &mut Datastore,
-        delta_facts: &[Quad],
-    ) -> Result<(), ReasoningError> {
-        let mut check_facts: Vec<Quad> = delta_facts.to_vec();
-        loop {
-            let seeds = self.negation_invalidated_seeds(&check_facts);
-            if seeds.is_empty() {
-                return Ok(());
+        mut delta: Delta,
+        retracted: &[(usize, usize)],
+        mut reverse: Option<ReverseIndex>,
+        undo: &mut UndoLog,
+    ) -> Result<Delta, ReasoningError> {
+        for k in 0..self.programs.len() {
+            // --- Step 1: overdelete ---
+            let mut seeds: HashSet<Quad> = HashSet::new();
+            for &(program_index, rule_id) in retracted {
+                if program_index == k {
+                    seeds.extend(
+                        self.programs[k]
+                            .derived_from
+                            .iter()
+                            .filter(|(_, ds)| ds.iter().any(|d| d.rule_id == rule_id))
+                            .map(|(q, _)| *q),
+                    );
+                }
             }
-            let pd = self.cascade_pd(base, seeds);
-
-            for q in &pd {
-                base.named_graphs.remove_quad(*q);
-                for program in &mut self.programs {
-                    program.derived_from.remove(q);
+            if !delta.added.is_empty() {
+                seeds.extend(self.negation_invalidated_seeds(k, &delta.added));
+            }
+            if !delta.removed.is_empty() {
+                let rev = reverse.get_or_insert_with(|| self.build_reverse_index());
+                for w in &delta.removed {
+                    for &(program_index, derived) in rev.get(w).into_iter().flatten() {
+                        if program_index == k {
+                            seeds.insert(derived);
+                        }
+                    }
                 }
             }
 
-            let mut new_delta: Vec<Quad> = Vec::new();
-            for program in &mut self.programs {
-                let mut buf = Vec::new();
-                program.materialise_seminaive_tracked(base, &mut buf)?;
-                new_delta.extend(buf.into_iter().map(|(q, _)| q));
+            let mut overdeleted: HashSet<Quad> = HashSet::new();
+            let mut to_remove: Vec<Quad> = Vec::new();
+            if !seeds.is_empty() {
+                let mut worklist: VecDeque<Quad> = seeds.into_iter().collect();
+                while let Some(q) = worklist.pop_front() {
+                    if !overdeleted.insert(q) {
+                        continue;
+                    }
+                    let still_true = base.named_graphs.is_extensional(&q)
+                        || self.programs[..k]
+                            .iter()
+                            .any(|p| p.derived_from.has_derivation(&q));
+                    if still_true || !base.named_graphs.contains(&q) {
+                        continue;
+                    }
+                    to_remove.push(q);
+                    let rev = reverse.get_or_insert_with(|| self.build_reverse_index());
+                    for &(program_index, derived) in rev.get(&q).into_iter().flatten() {
+                        if program_index == k && !overdeleted.contains(&derived) {
+                            worklist.push_back(derived);
+                        }
+                    }
+                }
             }
-            check_facts = new_delta;
+            for q in &overdeleted {
+                let derivations = self.programs[k].derived_from.derivations_for(q).to_vec();
+                if !derivations.is_empty() {
+                    self.programs[k].derived_from.remove(q);
+                    undo.push(UndoOp::Unrecorded {
+                        program: k,
+                        quad: *q,
+                        derivations,
+                    });
+                }
+            }
+            for q in to_remove {
+                base.named_graphs.remove_quad(q);
+                undo.push(UndoOp::Removed {
+                    quad: q,
+                    extensional: false,
+                });
+                delta.mark_removed(q);
+            }
+
+            // --- Step 2: rederive ---
+            let program = &mut self.programs[k];
+            let full_rerun = !overdeleted.is_empty()
+                || delta.removed.iter().any(|q| {
+                    program.derived_from.has_derivation(q)
+                        || !program.negatively_triggered_rules(q).is_empty()
+                });
+            let start = base.named_graphs.quad_count;
+            let mut recorded = Vec::new();
+            let result = if full_rerun {
+                program.materialise_seminaive_tracked(base, &mut recorded)
+            } else if !delta.added.is_empty() {
+                let seed: Vec<Quad> = delta.added.iter().copied().collect();
+                program.materialise_seminaive_tracked_from_facts(base, &mut recorded, &seed)
+            } else {
+                Ok(())
+            };
+
+            // --- Step 3: record and carry the net change upward ---
+            // Materialisation only appends, so everything it added is the
+            // quad-list suffix from `start`, even if it stopped with `Err`.
+            let appended: Vec<Quad> = base.named_graphs.quad_list[start..].to_vec();
+            for q in appended {
+                undo.push(UndoOp::Added(q));
+                delta.mark_added(q);
+            }
+            for (quad, derivation) in recorded {
+                undo.push(UndoOp::Recorded {
+                    program: k,
+                    quad,
+                    derivation,
+                });
+            }
+            result?;
         }
+        Ok(delta)
     }
 
-    /// Every derived quad whose recorded derivation is falsified by some
-    /// fact in `facts`: for each fact, find every `(rule_id, not_pattern)`
-    /// a rule's `NotPattern` body atom that fact could match (via
-    /// [`DatalogProgram::negatively_triggered_rules`]), then scan that
-    /// program's `derived_from` index for derivations using that `rule_id`,
-    /// reconstruct the substitution the derivation used (from its recorded
-    /// positive `body_witnesses`, via [`reconstruct_substitution`]), and
-    /// check whether `fact` unifies with `not_pattern` under that
-    /// substitution — exactly the same check [`crate::datalog::evaluate`]
-    /// made (in the negative sense) when the derivation was first produced.
-    /// See [#679](https://github.com/daghovland/rdf-datalog/issues/679).
+    /// Facts derived by program `program_index` whose recorded derivation
+    /// is falsified by some fact in `facts`: for each fact, find every
+    /// `(rule_id, not_pattern)` whose `NotPattern` body atom the fact could
+    /// match (via [`DatalogProgram::negatively_triggered_rules`]), then for
+    /// each derivation by that `rule_id` reconstruct the substitution it
+    /// used (from its positive `body_witnesses`, via
+    /// [`reconstruct_substitution`]) and check whether the fact unifies with
+    /// `not_pattern` under it. That is the same check
+    /// [`crate::datalog::evaluate`] made, in the negative sense, when the
+    /// derivation was produced. See
+    /// [#679](https://github.com/daghovland/rdf-datalog/issues/679).
     ///
-    /// O(`facts.len()` × derivations recorded for the candidate `rule_id`s)
-    /// — [`crate::types::DerivedFromIndex::quads_for_rule`] gives the exact
-    /// set of derived quads a candidate rule could have produced, so only
-    /// those derivations are reconstructed and checked, not the whole
-    /// program's `derived_from` index. See
-    /// [#683](https://github.com/daghovland/rdf-datalog/issues/683) (this
-    /// replaced an earlier O(`facts.len()` × total derived facts across all
-    /// programs) full scan, see [#679](https://github.com/daghovland/rdf-datalog/issues/679)).
-    fn negation_invalidated_seeds(&self, facts: &[Quad]) -> HashSet<Quad> {
+    /// Only derivations by a candidate `rule_id` are reconstructed, via
+    /// [`crate::types::DerivedFromIndex::quads_for_rule`]
+    /// ([#683](https://github.com/daghovland/rdf-datalog/issues/683)).
+    fn negation_invalidated_seeds(
+        &self,
+        program_index: usize,
+        facts: &HashSet<Quad>,
+    ) -> HashSet<Quad> {
+        let program = &self.programs[program_index];
         let mut seeds = HashSet::new();
         for fact in facts {
-            for program in &self.programs {
-                for (rule_id, not_pattern) in program.negatively_triggered_rules(fact) {
-                    let rule = &program.rules[rule_id];
-                    for derived_quad in program.derived_from.quads_for_rule(rule_id) {
-                        for derivation in program.derived_from.derivations_for(derived_quad) {
-                            if derivation.rule_id != rule_id {
-                                continue;
-                            }
-                            if let Some(sub) = reconstruct_substitution(rule, derivation)
-                                && crate::datalog::get_substitutions(sub, fact, &not_pattern)
-                                    .is_some()
-                            {
-                                seeds.insert(*derived_quad);
-                            }
+            for (rule_id, not_pattern) in program.negatively_triggered_rules(fact) {
+                let rule = &program.rules[rule_id];
+                for derived_quad in program.derived_from.quads_for_rule(rule_id) {
+                    for derivation in program.derived_from.derivations_for(derived_quad) {
+                        if derivation.rule_id != rule_id {
+                            continue;
+                        }
+                        if let Some(sub) = reconstruct_substitution(rule, derivation)
+                            && crate::datalog::get_substitutions(sub, fact, &not_pattern).is_some()
+                        {
+                            seeds.insert(*derived_quad);
                         }
                     }
                 }
             }
         }
         seeds
-    }
-
-    /// Cascade a set of seed quads (known to need retraction) through the
-    /// reverse witness index, exactly as [`Self::backward_phase_from_rule_removal`]
-    /// does for rule retraction: any derived quad using a seed (or a later
-    /// addition to the set) as a positive body witness is also added,
-    /// transitively. A quad that is currently extensional in `base` is never
-    /// added — an asserted base fact is unconditionally true regardless of
-    /// what some rule's (now-stale) derivation of it claimed. See
-    /// [#679](https://github.com/daghovland/rdf-datalog/issues/679).
-    fn cascade_pd(&self, base: &Datastore, seeds: HashSet<Quad>) -> HashSet<Quad> {
-        let reverse = self.build_reverse_index();
-        let mut pd: HashSet<Quad> = HashSet::new();
-        let mut worklist: VecDeque<Quad> = VecDeque::new();
-        for q in seeds {
-            if !base.named_graphs.is_extensional(&q) && pd.insert(q) {
-                worklist.push_back(q);
-            }
-        }
-        while let Some(q) = worklist.pop_front() {
-            if let Some(dependents) = reverse.get(&q) {
-                for &derived in dependents {
-                    if !base.named_graphs.is_extensional(&derived) && pd.insert(derived) {
-                        worklist.push_back(derived);
-                    }
-                }
-            }
-        }
-        pd
-    }
-
-    /// Undo exactly what [`Self::apply_insertions`] changed during a call
-    /// that failed partway through: remove every `(quad, Derivation)` entry
-    /// recorded in `tracked` (per program, in the same order as
-    /// `self.programs`) from each program's `derived_from` index, then
-    /// truncate `base`'s quad table back to `quad_start` — the quad count
-    /// captured before any base fact was inserted or any derivation added.
-    /// Since insertion only ever appends, this restores the exact pre-call
-    /// state at a cost proportional to this call's own delta.
-    fn undo_insertions(
-        &mut self,
-        base: &mut Datastore,
-        quad_start: usize,
-        tracked: &[Vec<(Quad, Derivation)>],
-    ) {
-        for (program, buf) in self.programs.iter_mut().zip(tracked.iter()) {
-            for (q, d) in buf {
-                program.derived_from.unrecord(q, d);
-            }
-        }
-        base.named_graphs.truncate_to(quad_start);
     }
 
     /// Rebuild the derived closure from scratch using only the base
@@ -794,7 +864,7 @@ impl IncrementalReasoner {
             base.named_graphs.add_quad(q);
         }
         for program in &mut self.programs {
-            program.derived_from = Default::default();
+            program.derived_from.clear();
         }
         for program in &mut self.programs {
             program.materialise_seminaive(base)?;
@@ -832,8 +902,8 @@ impl IncrementalReasoner {
     /// Sum of `materialise_calls` across all strata's `DatalogProgram`s.
     ///
     /// Test-only instrumentation proving which rollback path actually ran on
-    /// a contradiction: the undo-log fast path (`undo_insertions`/
-    /// `undo_deletions`) never invokes materialisation again, while
+    /// a contradiction: the undo-log fast path (`UndoLog::rollback`) never
+    /// invokes materialisation again, while
     /// `rebuild_from_base` always does (once per program) — so a rollback
     /// that leaves this count unchanged from right after the failed call
     /// (no extra calls) demonstrates the fast path ran, not a rebuild. See
@@ -845,38 +915,30 @@ impl IncrementalReasoner {
 
     // --- Internal helpers ---
 
-    /// Backward phase: BFS through the reverse derivation graph.
-    ///
-    /// Starts from the deleted base facts and collects every derived quad whose
-    /// derivation chain is broken — the possibly-deleted set PD.
-    fn backward_phase(&self, deletes: &[Quad]) -> HashSet<Quad> {
-        let reverse = self.build_reverse_index();
-
-        // BFS: propagate deletion upward through derived facts.
-        let mut pd: HashSet<Quad> = HashSet::new();
-        let mut worklist: VecDeque<Quad> = deletes.iter().copied().collect();
-        while let Some(q) = worklist.pop_front() {
-            if let Some(dependents) = reverse.get(&q) {
-                for &derived in dependents {
-                    if pd.insert(derived) {
-                        // Propagate: derived facts that depend on this one are also suspect.
-                        worklist.push_back(derived);
-                    }
-                }
-            }
-        }
-        pd
+    /// True iff a possibly-deleted set of `pd_len` facts is large enough,
+    /// relative to the whole derived closure, that a full rebuild is cheaper.
+    fn exceeds_fallback_threshold(&self, pd_len: usize) -> bool {
+        let total_derived: usize = self
+            .programs
+            .iter()
+            .map(|p| p.derived_from.iter().count())
+            .sum();
+        total_derived > 0 && pd_len as f64 / total_derived as f64 > self.fallback_threshold
     }
 
-    /// Build the reverse witness index shared by both backward-phase
-    /// variants: `witness_quad → all derived quads that use it as a witness`.
-    fn build_reverse_index(&self) -> HashMap<Quad, Vec<Quad>> {
-        let mut reverse: HashMap<Quad, Vec<Quad>> = HashMap::new();
-        for program in &self.programs {
+    /// The reverse witness index: `witness quad -> (program index, derived
+    /// quad)` for every recorded derivation that uses it as a positive body
+    /// witness.
+    fn build_reverse_index(&self) -> ReverseIndex {
+        let mut reverse: ReverseIndex = HashMap::new();
+        for (program_index, program) in self.programs.iter().enumerate() {
             for (derived, derivations) in program.derived_from.iter() {
                 for d in derivations {
                     for &witness in &d.body_witnesses {
-                        reverse.entry(witness).or_default().push(*derived);
+                        reverse
+                            .entry(witness)
+                            .or_default()
+                            .push((program_index, *derived));
                     }
                 }
             }
@@ -884,170 +946,22 @@ impl IncrementalReasoner {
         reverse
     }
 
-    /// Backward phase for rule (TBox) retraction: seeded from every derived
-    /// quad that has at least one [`Derivation`] whose `rule_id` matches one
-    /// of `targets` (`(program_index, rule_id)` pairs), rather than from
-    /// deleted base facts.
-    ///
-    /// Unlike [`Self::backward_phase`] (where the deleted base facts
-    /// themselves are never added to PD — they're not derived quads at all),
-    /// here the seed quads *are* derived facts and belong in PD directly:
-    /// they were produced by a rule that no longer exists. From there, the
-    /// same BFS propagates through the reverse witness index to catch
-    /// anything transitively depending on those facts. See
+    /// Every non-extensional quad with at least one [`Derivation`] by one of
+    /// `targets` (`(program_index, rule_id)` pairs). An extensional quad is
+    /// true regardless of what a retracted rule once derived. See
     /// [#162](https://github.com/daghovland/rdf-datalog/issues/162).
-    ///
-    /// **A quad that is currently extensional (EDB) in `base` is never added
-    /// to PD, and the BFS never propagates through it** — even if it also
-    /// happens to have a stale derivation record naming a `targets` rule
-    /// (this happens whenever two rules mutually re-derive each other's
-    /// base facts, e.g. `EquivalentClasses(A, B)`'s two directional rules
-    /// each re-deriving the other's asserted instance). An extensional fact
-    /// is unconditionally true regardless of its derivation history, so
-    /// including it in PD would make [`Self::forward_phase_rules`] delete a
-    /// real base fact from the store — permanently, since nothing
-    /// re-derives a plain asserted fact. Found alongside the
-    /// [`dag_rdf::QuadTable::add_intensional_quad`] EDB-downgrade bug this
-    /// retraction path also fixes; see
-    /// [#162](https://github.com/daghovland/rdf-datalog/issues/162).
-    fn backward_phase_from_rule_removal(
-        &self,
-        base: &Datastore,
-        targets: &[(usize, usize)],
-    ) -> HashSet<Quad> {
-        let reverse = self.build_reverse_index();
-
-        let mut pd: HashSet<Quad> = HashSet::new();
-        let mut worklist: VecDeque<Quad> = VecDeque::new();
+    fn retracted_rule_seeds(&self, base: &Datastore, targets: &[(usize, usize)]) -> HashSet<Quad> {
+        let mut seeds = HashSet::new();
         for &(program_index, rule_id) in targets {
-            let program = &self.programs[program_index];
-            for (derived, derivations) in program.derived_from.iter() {
+            for (derived, derivations) in self.programs[program_index].derived_from.iter() {
                 if derivations.iter().any(|d| d.rule_id == rule_id)
                     && !base.named_graphs.is_extensional(derived)
-                    && pd.insert(*derived)
                 {
-                    worklist.push_back(*derived);
+                    seeds.insert(*derived);
                 }
             }
         }
-        while let Some(q) = worklist.pop_front() {
-            if let Some(dependents) = reverse.get(&q) {
-                for &derived in dependents {
-                    if !base.named_graphs.is_extensional(&derived) && pd.insert(derived) {
-                        worklist.push_back(derived);
-                    }
-                }
-            }
-        }
-        pd
-    }
-
-    /// Forward phase: remove PD from the closure, then re-derive surviving facts.
-    ///
-    /// Returns the number of facts that were permanently removed (not re-derived).
-    ///
-    /// On a genuine contradiction during re-derivation, `base` and `self` are
-    /// restored to exactly their pre-`apply_deletions` state via a cheap
-    /// undo-log rollback (see `undo_deletions`) instead of requiring
-    /// the caller to call [`Self::rebuild_from_base`] — cost proportional to
-    /// this call's own delta (|PD| plus any re-derivations), not the whole
-    /// closure. See [#320](https://github.com/daghovland/rdf-datalog/issues/320)
-    /// and [`Self::apply_deletions`] for the overall `Err` contract.
-    fn forward_phase(
-        &mut self,
-        base: &mut Datastore,
-        pd: HashSet<Quad>,
-        deletes: &[Quad],
-    ) -> Result<usize, ReasoningError> {
-        let removed = pd.len();
-        // Snapshot every derivation entry PD removal is about to wipe, per
-        // program, so a rollback can restore them exactly (not just
-        // re-derive — a partial re-derivation run may not reach the same
-        // fixpoint the pre-call state had).
-        let mut removed_derivations: Vec<(Quad, usize, Vec<Derivation>)> = Vec::new();
-        // Retract PD facts and their derivation records from both the store and the index.
-        for q in &pd {
-            base.named_graphs.remove_quad(*q);
-            for (program_index, program) in self.programs.iter_mut().enumerate() {
-                let derivations = program.derived_from.derivations_for(q);
-                if !derivations.is_empty() {
-                    removed_derivations.push((*q, program_index, derivations.to_vec()));
-                }
-                program.derived_from.remove(q);
-            }
-        }
-
-        // Everything appended to the quad table from here on (re-derivations)
-        // can be undone by truncating back to this point.
-        let redelta_start = base.named_graphs.quad_count;
-
-        // Re-derive: semi-naive will re-add any PD fact that is still provable from the
-        // surviving base facts.  Facts that were in PD but are re-derived will be
-        // re-inserted by `add_intensional_quad` (dedup ensures no double-counting).
-        let mut tracked: Vec<Vec<(Quad, Derivation)>> = Vec::with_capacity(self.programs.len());
-        for program in &mut self.programs {
-            let mut buf = Vec::new();
-            let result = program.materialise_seminaive_tracked(base, &mut buf);
-            tracked.push(buf);
-            if let Err(e) = result {
-                self.undo_deletions(
-                    base,
-                    redelta_start,
-                    &tracked,
-                    &pd,
-                    deletes,
-                    &removed_derivations,
-                );
-                return Err(e);
-            }
-        }
-        Ok(removed)
-    }
-
-    /// Undo exactly what the forward phase of [`Self::apply_deletions`]
-    /// changed during a call that failed partway through re-derivation:
-    ///
-    /// 1. Remove every `(quad, Derivation)` entry recorded in `tracked`
-    ///    (the re-derivation attempt) from each program's `derived_from` index.
-    /// 2. Truncate the quad table back to `redelta_start`, undoing any quads
-    ///    the re-derivation attempt appended.
-    /// 3. Re-insert every PD quad (as intensional — they were derived facts)
-    ///    and every originally-deleted base fact (as extensional).
-    /// 4. Restore each PD quad's exact pre-removal `derived_from` entries
-    ///    from `removed_derivations`.
-    ///
-    /// Cost is proportional to this call's own delta (|PD| plus whatever the
-    /// aborted re-derivation attempt added), not the whole closure. See
-    /// [#320](https://github.com/daghovland/rdf-datalog/issues/320).
-    #[allow(clippy::too_many_arguments)]
-    fn undo_deletions(
-        &mut self,
-        base: &mut Datastore,
-        redelta_start: usize,
-        tracked: &[Vec<(Quad, Derivation)>],
-        pd: &HashSet<Quad>,
-        deletes: &[Quad],
-        removed_derivations: &[(Quad, usize, Vec<Derivation>)],
-    ) {
-        for (program, buf) in self.programs.iter_mut().zip(tracked.iter()) {
-            for (q, d) in buf {
-                program.derived_from.unrecord(q, d);
-            }
-        }
-        base.named_graphs.truncate_to(redelta_start);
-        for q in pd {
-            base.named_graphs.add_intensional_quad(*q);
-        }
-        for q in deletes {
-            base.named_graphs.add_quad(*q);
-        }
-        for (q, program_index, derivations) in removed_derivations {
-            for d in derivations {
-                self.programs[*program_index]
-                    .derived_from
-                    .record(*q, d.clone());
-            }
-        }
+        seeds
     }
 
     /// Full re-materialisation fallback for large deletes.
@@ -1078,94 +992,12 @@ impl IncrementalReasoner {
 
         let before = base.named_graphs.quad_count;
         for program in &mut self.programs {
-            program.derived_from = Default::default();
+            program.derived_from.clear();
             program.materialise_seminaive(base)?;
         }
         // Return the number of newly derived facts (may differ from the original PD size
         // since some may have been re-derivable, but we report the new derivations added).
         Ok(base.named_graphs.quad_count - before)
-    }
-
-    /// Forward phase for [`Self::apply_rule_deletions`]: mirrors
-    /// [`Self::forward_phase`] (remove PD from the closure, then re-run
-    /// semi-naive to re-derive anything still provable), with one addition —
-    /// on a `Contradiction` during re-derivation, rollback must also
-    /// re-enable the rules this call disabled (fact deletion never touches
-    /// `disabled_rules`, so [`Self::undo_deletions`] doesn't need to).
-    fn forward_phase_rules(
-        &mut self,
-        base: &mut Datastore,
-        pd: HashSet<Quad>,
-        targets: &[(usize, usize)],
-    ) -> Result<usize, ReasoningError> {
-        let removed = pd.len();
-        let mut removed_derivations: Vec<(Quad, usize, Vec<Derivation>)> = Vec::new();
-        for q in &pd {
-            base.named_graphs.remove_quad(*q);
-            for (program_index, program) in self.programs.iter_mut().enumerate() {
-                let derivations = program.derived_from.derivations_for(q);
-                if !derivations.is_empty() {
-                    removed_derivations.push((*q, program_index, derivations.to_vec()));
-                }
-                program.derived_from.remove(q);
-            }
-        }
-
-        let redelta_start = base.named_graphs.quad_count;
-
-        let mut tracked: Vec<Vec<(Quad, Derivation)>> = Vec::with_capacity(self.programs.len());
-        for program in &mut self.programs {
-            let mut buf = Vec::new();
-            let result = program.materialise_seminaive_tracked(base, &mut buf);
-            tracked.push(buf);
-            if let Err(e) = result {
-                self.undo_rule_deletions(
-                    base,
-                    redelta_start,
-                    &tracked,
-                    &pd,
-                    targets,
-                    &removed_derivations,
-                );
-                return Err(e);
-            }
-        }
-        Ok(removed)
-    }
-
-    /// Undo exactly what [`Self::forward_phase_rules`] changed during a call
-    /// that failed partway through re-derivation — same shape as
-    /// [`Self::undo_deletions`], plus re-enabling every rule `targets`
-    /// disabled so the reasoner's rule set is restored to its exact pre-call
-    /// state, not just its derived closure.
-    fn undo_rule_deletions(
-        &mut self,
-        base: &mut Datastore,
-        redelta_start: usize,
-        tracked: &[Vec<(Quad, Derivation)>],
-        pd: &HashSet<Quad>,
-        targets: &[(usize, usize)],
-        removed_derivations: &[(Quad, usize, Vec<Derivation>)],
-    ) {
-        for (program, buf) in self.programs.iter_mut().zip(tracked.iter()) {
-            for (q, d) in buf {
-                program.derived_from.unrecord(q, d);
-            }
-        }
-        base.named_graphs.truncate_to(redelta_start);
-        for q in pd {
-            base.named_graphs.add_intensional_quad(*q);
-        }
-        for (q, program_index, derivations) in removed_derivations {
-            for d in derivations {
-                self.programs[*program_index]
-                    .derived_from
-                    .record(*q, d.clone());
-            }
-        }
-        for &(program_index, rule_id) in targets {
-            self.programs[program_index].enable_rule(rule_id);
-        }
     }
 
     /// Full re-materialisation fallback for [`Self::apply_rule_deletions`]
@@ -1225,7 +1057,7 @@ impl IncrementalReasoner {
 
         let before = base.named_graphs.quad_count;
         for program in &mut self.programs {
-            program.derived_from = Default::default();
+            program.derived_from.clear();
             if let Err(e) = program.materialise_seminaive(base) {
                 base.named_graphs = named_graphs_before;
                 for (program, saved) in self.programs.iter_mut().zip(derived_from_before) {
@@ -1269,7 +1101,143 @@ fn reconstruct_substitution(rule: &Rule, derivation: &Derivation) -> Option<Subs
     Some(sub)
 }
 
+/// `witness quad -> (program index, derived quad)`, see
+/// [`IncrementalReasoner::build_reverse_index`].
+type ReverseIndex = HashMap<Quad, Vec<(usize, Quad)>>;
+
+/// Every derived quad that transitively uses one of `start` as a positive
+/// witness, per `reverse` (not including `start` itself). With
+/// `skip_extensional`, an extensional quad is neither included nor
+/// propagated through. Only used to size the tipping-point check; the actual
+/// maintenance is done stratum by stratum in `IncrementalReasoner::maintain`.
+fn positive_cascade(
+    reverse: &ReverseIndex,
+    base: &Datastore,
+    start: impl IntoIterator<Item = Quad>,
+    skip_extensional: bool,
+) -> HashSet<Quad> {
+    let mut pd: HashSet<Quad> = HashSet::new();
+    let mut worklist: VecDeque<Quad> = start.into_iter().collect();
+    while let Some(q) = worklist.pop_front() {
+        for &(_, derived) in reverse.get(&q).into_iter().flatten() {
+            if skip_extensional && base.named_graphs.is_extensional(&derived) {
+                continue;
+            }
+            if pd.insert(derived) {
+                worklist.push_back(derived);
+            }
+        }
+    }
+    pd
+}
+
+/// The net change to the store carried upward through the strata by
+/// `IncrementalReasoner::maintain`: facts that have become present and facts
+/// that have become absent since the call started. A fact is never in both.
+#[derive(Debug, Default)]
+struct Delta {
+    added: HashSet<Quad>,
+    removed: HashSet<Quad>,
+}
+
+impl Delta {
+    fn mark_added(&mut self, q: Quad) {
+        if !self.removed.remove(&q) {
+            self.added.insert(q);
+        }
+    }
+
+    fn mark_removed(&mut self, q: Quad) {
+        if !self.added.remove(&q) {
+            self.removed.insert(q);
+        }
+    }
+}
+
+/// One reversible change made while applying an update.
+#[derive(Debug)]
+enum UndoOp {
+    /// The quad was added to the store.
+    Added(Quad),
+    /// The quad was removed from the store; `extensional` is its status
+    /// before removal.
+    Removed { quad: Quad, extensional: bool },
+    /// An already-derived quad was marked extensional because it was
+    /// inserted.
+    Promoted(Quad),
+    /// A derivation record was added to `programs[program]`.
+    Recorded {
+        program: usize,
+        quad: Quad,
+        derivation: Derivation,
+    },
+    /// All of the quad's derivation records were dropped from
+    /// `programs[program]`.
+    Unrecorded {
+        program: usize,
+        quad: Quad,
+        derivations: Vec<Derivation>,
+    },
+    /// The rule was disabled.
+    Disabled { program: usize, rule_id: usize },
+}
+
+/// Log of every change an update made, so a `Contradiction` can restore the
+/// exact pre-call state at a cost proportional to the update's own changes,
+/// not the whole closure (see
+/// [#320](https://github.com/daghovland/rdf-datalog/issues/320)). Replaces
+/// the earlier `truncate_to`-based rollback, which only worked while an
+/// update did nothing but append: maintaining negation strata interleaves
+/// removals with additions ([#869](https://github.com/daghovland/rdf-datalog/issues/869)).
+#[derive(Debug, Default)]
+struct UndoLog(Vec<UndoOp>);
+
+impl UndoLog {
+    fn push(&mut self, op: UndoOp) {
+        self.0.push(op);
+    }
+
+    /// Undo every logged change, newest first.
+    fn rollback(self, programs: &mut [DatalogProgram], base: &mut Datastore) {
+        for op in self.0.into_iter().rev() {
+            match op {
+                UndoOp::Added(q) => base.named_graphs.remove_quad(q),
+                UndoOp::Removed { quad, extensional } => {
+                    if extensional {
+                        base.named_graphs.add_quad(quad);
+                    } else {
+                        base.named_graphs.add_intensional_quad(quad);
+                    }
+                }
+                UndoOp::Promoted(q) => {
+                    base.named_graphs.intensional_quads.insert(q);
+                }
+                UndoOp::Recorded {
+                    program,
+                    quad,
+                    derivation,
+                } => programs[program].derived_from.unrecord(&quad, &derivation),
+                UndoOp::Unrecorded {
+                    program,
+                    quad,
+                    derivations,
+                } => {
+                    for d in derivations {
+                        programs[program].derived_from.record(quad, d);
+                    }
+                }
+                UndoOp::Disabled { program, rule_id } => {
+                    programs[program].enable_rule(rule_id);
+                }
+            }
+        }
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod negation_strata_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2440,11 +2408,13 @@ mod tests {
             "unrelated fact's derivation records must be untouched by the rollback"
         );
 
-        // (b) The undo-log fast path ran, not a full rebuild.
-        let attempted_this_call = reasoner.programs.len();
+        // (b) The undo-log fast path ran, not a full rebuild. Stratum 1 has
+        // nothing to do for this delete and is skipped; stratum 2 runs once
+        // and hits the contradiction. A rebuild would add one more call per
+        // program on top.
         assert_eq!(
             reasoner.materialise_call_count(),
-            call_count_before + attempted_this_call,
+            call_count_before + 1,
             "rollback must not have re-invoked materialisation (no rebuild_from_base)"
         );
 
@@ -5956,6 +5926,7 @@ mod tests {
         let reasoner = IncrementalReasoner {
             programs: vec![program],
             fallback_count: 0,
+            fallback_threshold: FALLBACK_THRESHOLD,
         };
 
         let f_is_boundary = Quad {
@@ -5968,8 +5939,9 @@ mod tests {
         const ITERS: u32 = 50;
         let start = std::time::Instant::now();
         let mut last_seeds = HashSet::new();
+        let facts = HashSet::from([f_is_boundary]);
         for _ in 0..ITERS {
-            last_seeds = reasoner.negation_invalidated_seeds(std::slice::from_ref(&f_is_boundary));
+            last_seeds = reasoner.negation_invalidated_seeds(0, &facts);
         }
         let elapsed = start.elapsed();
         let per_call = elapsed / ITERS;

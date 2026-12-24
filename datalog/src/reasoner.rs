@@ -375,9 +375,10 @@ impl DatalogProgram {
                 for sub in subs {
                     let derived = apply_substitution_quad(&sub, &head_pattern);
                     datastore.named_graphs.add_intensional_quad(derived);
-                    // Always record this derivation path.  The BF backward phase
-                    // needs all witnesses, not just the first one that created the
-                    // fact.  Duplicate (rule_id, witnesses) pairs are suppressed.
+                    // Always record this derivation path. Overdeletion in
+                    // `IncrementalReasoner::maintain` needs all witnesses, not
+                    // just the first one that created the fact. Duplicate
+                    // (rule_id, witnesses) pairs are suppressed.
                     let body_witnesses: Vec<dag_rdf::Quad> = rule
                         .body
                         .iter()
@@ -469,8 +470,8 @@ impl DatalogProgram {
     /// quad-count boundary captured before the new facts were appended can
     /// under-derive. See [#534](https://github.com/daghovland/rdf-datalog/issues/534).
     ///
-    /// Deletion re-derivation (`IncrementalReasoner::forward_phase`/
-    /// `forward_phase_rules`) must keep using `initial_delta_start = 0` (via
+    /// Rederivation after overdeletion (`IncrementalReasoner::maintain`)
+    /// must keep using `initial_delta_start = 0` (via
     /// [`Self::materialise_seminaive_tracked`]): after removing the
     /// possibly-deleted set, re-derivation needs to re-match rules against
     /// the *surviving* (old) facts, not just anything newly appended.

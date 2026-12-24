@@ -211,6 +211,17 @@ impl DerivedFromIndex {
         self.negatively_triggering_rules.insert(rule_id);
     }
 
+    /// Drop every recorded derivation, keeping the set of
+    /// negatively-triggering `rule_id`s. Used when a reasoner rebuilds its
+    /// closure from scratch. Replacing the index with `Default::default()`
+    /// instead would also forget that set, so `by_rule` would silently stop
+    /// being populated and negation invalidation would find nothing from
+    /// then on. See [#869](https://github.com/daghovland/rdf-datalog/issues/869).
+    pub fn clear(&mut self) {
+        self.index.clear();
+        self.by_rule.clear();
+    }
+
     /// Record that `derived_quad` was produced by `derivation`.
     ///
     /// Duplicate derivations (same rule_id and body_witnesses) are silently ignored
