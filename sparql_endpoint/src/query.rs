@@ -17,7 +17,6 @@ use crate::{
     AppState,
     constraints::{check_owl_nothing, format_409_body},
     negotiate::{SelectFormat, negotiate_select_format},
-    reasoner_delta::apply_reasoner_delta,
     serialize::{
         serialize_construct_ntriples,
         sparql_json::{ask_to_sparql_json, to_sparql_json},
@@ -26,8 +25,8 @@ use crate::{
     },
     service_desc::service_description_turtle,
     sparql_update::{
-        PreparedOp, apply_prepared_update_with_options, parse_update, prepare_update,
-        translate_to_main_ids,
+        AppliedUpdate, PreparedOp, apply_prepared_update_with_options, parse_update,
+        prepare_update, translate_to_main_ids,
     },
 };
 use axum::{
@@ -255,16 +254,6 @@ async fn run_update(update_str: &str, state: &AppState, headers: &HeaderMap) -> 
                 .into_response();
         }
     };
-    if let Some(ref changelog) = state.changelog {
-        let mut cl = changelog.lock().await;
-        if let Err(e) = cl.append_batch(&log_entries) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("persistence error: {e}"),
-            )
-                .into_response();
-        }
-    }
     let reasoner_slot = state.reasoner.read().await;
     let result = if let Some(ref reasoner_arc) = *reasoner_slot {
         let mut reasoner = reasoner_arc.lock().await;
@@ -285,8 +274,8 @@ async fn run_update(update_str: &str, state: &AppState, headers: &HeaderMap) -> 
         )
     };
     drop(reasoner_slot);
-    let (net_inserts, net_deletes) = match result {
-        Ok(delta) => delta,
+    let applied = match result {
+        Ok(applied) => applied,
         // A genuine Contradiction (RuleHead::Contradiction rule fired) is a
         // client-caused constraint violation, not a server error: the store
         // has already been rolled back by `apply_prepared_update`. Report it
@@ -314,41 +303,69 @@ async fn run_update(update_str: &str, state: &AppState, headers: &HeaderMap) -> 
     if state.reasoner.read().await.is_some() {
         let violations = check_owl_nothing(&store, 10, 10);
         if !violations.is_empty() {
-            // Roll back: remove what was inserted, restore what was deleted.
-            for &q in &net_inserts {
-                store.remove_quad(q);
-            }
-            for &q in &net_deletes {
-                store.add_quad(q);
-            }
-            // Update the reasoner with the inverse delta so derived facts
-            // reflect the reverted state. This reverts back to a state that
-            // was already known-consistent (the pre-update snapshot), so a
-            // Contradiction here would indicate a bug rather than bad client
-            // data; surface it as a 500 rather than trying to be clever.
-            // See https://github.com/daghovland/rdf-datalog/issues/301
-            let reasoner_slot = state.reasoner.read().await;
-            if let Some(ref reasoner_arc) = *reasoner_slot {
-                let mut reasoner = reasoner_arc.lock().await;
-                if let Err(e) =
-                    apply_reasoner_delta(&mut reasoner, &mut store, &net_inserts, &net_deletes)
-                {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!(
-                            "failed to roll back after owl:Nothing violation \
-                             (store may be inconsistent): {e}"
-                        ),
-                    )
-                        .into_response();
-                }
+            // Roll back through the reasoner so derived facts reflect the
+            // reverted state. This reverts to a state that was already
+            // known-consistent (the pre-update snapshot), so a failure here
+            // would indicate a bug rather than bad client data; surface it
+            // as a 500. See https://github.com/daghovland/rdf-datalog/issues/301
+            if let Err(e) = roll_back_update(applied, &mut store, &state.reasoner).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!(
+                        "failed to roll back after owl:Nothing violation \
+                         (store may be inconsistent): {e}"
+                    ),
+                )
+                    .into_response();
             }
             let body = format_409_body(&violations);
             return (StatusCode::CONFLICT, body).into_response();
         }
     }
 
+    // Write the changelog only now that the update has been applied and
+    // accepted, still under the store write lock so commit order matches
+    // apply order. A rejected update thus never reaches the changelog and
+    // is not replayed on restart. If the process dies between the apply
+    // above and this append, the client has had no response and the
+    // in-memory change dies with the process, so nothing acknowledged is
+    // lost. See https://github.com/daghovland/rdf-datalog/issues/877
+    if let Some(ref changelog) = state.changelog {
+        let mut cl = changelog.lock().await;
+        if let Err(e) = cl.append_batch(&log_entries) {
+            drop(cl);
+            let rollback = roll_back_update(applied, &mut store, &state.reasoner).await;
+            let detail = match rollback {
+                Ok(()) => String::from("update rolled back"),
+                Err(re) => format!("rollback also failed, store may be inconsistent: {re}"),
+            };
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("persistence error: {e} ({detail})"),
+            )
+                .into_response();
+        }
+    }
+
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Undo an applied SPARQL Update, through the dataset's reasoner if one is
+/// loaded. Used by both update routes when a check after the apply rejects
+/// the request (`owl:Nothing`, or a failed changelog write).
+pub(crate) async fn roll_back_update(
+    applied: AppliedUpdate,
+    store: &mut Datastore,
+    reasoner: &crate::registry::ReasonerCell,
+) -> Result<(), crate::sparql_update::UpdateError> {
+    let reasoner_slot = reasoner.read().await;
+    match *reasoner_slot {
+        Some(ref reasoner_arc) => {
+            let mut reasoner = reasoner_arc.lock().await;
+            applied.roll_back(store, Some(&mut *reasoner))
+        }
+        None => applied.roll_back(store, None),
+    }
 }
 
 // ── Transactional reads ───────────────────────────────────────────────────────

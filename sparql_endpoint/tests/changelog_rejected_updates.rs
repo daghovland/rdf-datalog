@@ -87,12 +87,7 @@ async fn ask(server: &common::TestServer, pattern: &str) -> bool {
 }
 
 /// Assert which facts are present and absent, labelled with `when`.
-async fn assert_state(
-    server: &common::TestServer,
-    when: &str,
-    present: &[&str],
-    absent: &[&str],
-) {
+async fn assert_state(server: &common::TestServer, when: &str, present: &[&str], absent: &[&str]) {
     for p in present {
         assert!(ask(server, p).await, "{when}: `{p}` must be present");
     }
