@@ -728,7 +728,7 @@ starting, and to ask Dag before changing settled ground.
 `SELECT ?x WHERE { ?x a bl:WorkItem }` returns only the referenced GitHub
 issue/PR IRIs (the range of `bl:decisionRelatesTo`, as intended) and no
 decision; `?x a owl:Nothing` returns nothing; `?x a prov:Entity` returns
-all nine decisions; nothing panics. The control case: a scratch copy of
+every decision; nothing panics. The control case: a scratch copy of
 a decision file using `bl:number` instead of `bl:decisionNumber` derives
 `decision:N a bl:WorkItem` and, through the disjointness axioms,
 `decision:N a owl:Nothing`. That is the concrete failure the separate
