@@ -138,6 +138,36 @@ slower than the mains runs above and the ranges are wide, so only the difference
 informative. A rerun on mains is needed before comparing with the table of three
 commits above.
 
+### OWL→Datalog rule generation, `c975d2d` to `4076b2a` ([#830](https://github.com/daghovland/rdf-datalog/issues/830))
+
+The slower rule generation in the three-commit table above comes from one commit,
+`67a1413` (the fix for [#81](https://github.com/daghovland/rdf-datalog/issues/81)), and is
+the cost of translating axioms that were previously misread.
+
+**Conditions:** same ThinkPad, 24 December 2026, on mains power, 1-minute load 1.4–3.8,
+release, five alternating rounds, local `go.ttl`. Measured with a small throwaway program
+that parses, runs `rdf2owl` and times the first `owl2datalog` call, not with
+`gene_ontology_full_pipeline`, so absolute values differ from the table above. Median in ms
+(range):
+
+| Commit | Rule generation | of which sort + dedup | Rules before dedup | Rules after dedup |
+|---|---|---|---|---|
+| `c975d2d` | 260 (254–270) | 59 | 117,769 | 99,650 |
+| `53b4d49` (parent of `67a1413`) | 265 (263–271) | 60 | 117,769 | 99,650 |
+| `67a1413` | 370 (360–382) | 77 | 145,588 | 82,997 |
+| `4076b2a` | 367 (358–379) | 76 | 145,617 | 83,026 |
+
+- Before `67a1413`, a restriction inside an `owl:intersectionOf` was read as `owl:Thing`.
+  Gene Ontology has 9,277 axioms that equate a named class with an intersection, 9,273 of
+  them with one or more `∃R.C` members (`A ≡ B ⊓ ∃R.C`). Reading them correctly takes them
+  from 27,920 to 55,739 rules before dedup, which is the whole increase at `67a1413`, and
+  from 27 ms to 112 ms (one run each, `53b4d49` and `18ac30b`). The other axiom kinds cost
+  about the same as before.
+- The rule count after dedup is lower although more rules are generated, so it does not
+  show this change on its own.
+- Not the cause: cloning the axioms in `Ontology::all_axioms` (about 45 ms on both ends of
+  the range) and the size of `RuleAtom` (104 bytes on both).
+
 ### Comparing a later run
 
 1. Check mains power and that the machine is otherwise idle.
