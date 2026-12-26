@@ -79,7 +79,19 @@ enum Route {
     Dataset,
 }
 
-const ROUTES: [Route; 2] = [Route::Root, Route::Dataset];
+/// Generate one `#[tokio::test]` per [`Route`] calling `$scenario(route)`.
+macro_rules! per_route {
+    ($scenario:ident, $root:ident, $dataset:ident) => {
+        #[tokio::test]
+        async fn $root() {
+            $scenario(Route::Root).await;
+        }
+        #[tokio::test]
+        async fn $dataset() {
+            $scenario(Route::Dataset).await;
+        }
+    };
+}
 
 async fn update(server: &common::TestServer, route: Route, sparql: &str) -> StatusCode {
     let url = match route {
@@ -168,132 +180,165 @@ where
 /// Deleting a quad that is only derived is accepted and changes nothing;
 /// the quad is still derived after a restart, and goes away with its
 /// support (it was not turned into a base fact).
-#[tokio::test]
-async fn delete_data_of_derived_only_quad_is_a_no_op() {
-    for route in ROUTES {
-        with_restart(
-            SEED_RULES,
-            |server| async move {
-                accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
-                accepted(&server, route, "DELETE DATA { ex:s a ex:A . }").await;
-                assert_state(&server, "after DELETE DATA", &["ex:s a ex:A"], &[]).await;
-                server
-            },
-            &["ex:s a ex:A", "ex:s a ex:Seed"],
-            &[],
-        )
-        .await;
-    }
+async fn delete_data_of_derived_only_quad(route: Route) {
+    with_restart(
+        SEED_RULES,
+        |server| async move {
+            accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
+            accepted(&server, route, "DELETE DATA { ex:s a ex:A . }").await;
+            assert_state(&server, "after DELETE DATA", &["ex:s a ex:A"], &[]).await;
+            server
+        },
+        &["ex:s a ex:A", "ex:s a ex:Seed"],
+        &[],
+    )
+    .await;
 }
+per_route!(
+    delete_data_of_derived_only_quad,
+    delete_data_of_derived_only_quad_is_a_no_op_root,
+    delete_data_of_derived_only_quad_is_a_no_op_dataset
+);
 
 // ── The original reproduction of #888 ─────────────────────────────────────────
 
 /// A rejected request that deletes a derived-only quad must not leave that
 /// quad behind as a base fact: after its support is deleted, the quad is
-/// gone both live and after a restart.
-#[tokio::test]
-async fn rejected_delete_data_does_not_promote_derived_quad() {
-    for route in ROUTES {
-        with_restart(
-            SEED_RULES,
-            |server| async move {
-                accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
-                let status = update(
-                    &server,
-                    route,
-                    "DELETE DATA { ex:s a ex:A . } ; INSERT DATA { ex:bad a ex:A, ex:B . }",
-                )
-                .await;
-                assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
-                accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
-                server
-            },
-            &[],
-            &["ex:s a ex:A", "ex:s a ex:Seed", "ex:bad a ex:A"],
-        )
-        .await;
-    }
+/// gone both live and after a restart. `rules` decides who rejects it: the
+/// reasoner ([`SEED_RULES`]) or the `owl:Nothing` check, whose rollback goes
+/// through `AppliedUpdate::roll_back` ([`SEED_NOTHING_RULES`]).
+async fn rejected_delete_data(rules: &str, route: Route) {
+    with_restart(
+        rules,
+        |server| async move {
+            accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
+            let status = update(
+                &server,
+                route,
+                "DELETE DATA { ex:s a ex:A . } ; INSERT DATA { ex:bad a ex:A, ex:B . }",
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
+            accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
+            server
+        },
+        &[],
+        &["ex:s a ex:A", "ex:s a ex:Seed", "ex:bad a ex:A"],
+    )
+    .await;
 }
 
-/// Same, with the request rejected by the `owl:Nothing` check after
-/// reasoning, whose rollback goes through `AppliedUpdate::roll_back`.
-#[tokio::test]
-async fn owl_nothing_rejected_delete_data_does_not_promote_derived_quad() {
-    for route in ROUTES {
-        with_restart(
-            SEED_NOTHING_RULES,
-            |server| async move {
-                accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
-                let status = update(
-                    &server,
-                    route,
-                    "DELETE DATA { ex:s a ex:A . } ; INSERT DATA { ex:bad a ex:A, ex:B . }",
-                )
-                .await;
-                assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
-                accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
-                server
-            },
-            &[],
-            &["ex:s a ex:A", "ex:s a ex:Seed", "ex:bad a ex:A"],
-        )
-        .await;
-    }
+async fn contradiction_rejected_delete_data(route: Route) {
+    rejected_delete_data(SEED_RULES, route).await;
 }
+per_route!(
+    contradiction_rejected_delete_data,
+    rejected_delete_data_does_not_promote_derived_quad_root,
+    rejected_delete_data_does_not_promote_derived_quad_dataset
+);
+
+async fn owl_nothing_rejected_delete_data(route: Route) {
+    rejected_delete_data(SEED_NOTHING_RULES, route).await;
+}
+per_route!(
+    owl_nothing_rejected_delete_data,
+    owl_nothing_rejected_delete_data_does_not_promote_derived_quad_root,
+    owl_nothing_rejected_delete_data_does_not_promote_derived_quad_dataset
+);
 
 // ── DELETE ... WHERE ──────────────────────────────────────────────────────────
 
 /// `DELETE ... WHERE` matches over the full closure, so its delete
 /// template can name derived-only quads. Deleting them is a no-op, and a
-/// rejected request does not promote them.
-#[tokio::test]
-async fn delete_where_of_derived_only_quad_is_a_no_op_and_never_promoted() {
-    for route in ROUTES {
-        let server = common::TestServer::start_writable("").await;
-        load_rules(&server, SEED_RULES).await;
-        accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
+/// rejected request does not promote them. Live store only: pattern
+/// updates are not written to the changelog.
+async fn delete_where_of_derived_only_quad(route: Route) {
+    let server = common::TestServer::start_writable("").await;
+    load_rules(&server, SEED_RULES).await;
+    accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
 
-        accepted(&server, route, "DELETE { ?x a ex:A } WHERE { ?x a ex:A }").await;
-        assert_state(&server, "after DELETE WHERE", &["ex:s a ex:A"], &[]).await;
+    accepted(&server, route, "DELETE { ?x a ex:A } WHERE { ?x a ex:A }").await;
+    assert_state(&server, "after DELETE WHERE", &["ex:s a ex:A"], &[]).await;
 
-        let status = update(
-            &server,
-            route,
-            "DELETE { ?x a ex:A } INSERT { ex:bad a ex:A, ex:B } WHERE { ?x a ex:A }",
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
-        assert_state(&server, "after rejection", &["ex:s a ex:A"], &["ex:bad a ex:A"]).await;
+    let status = update(
+        &server,
+        route,
+        "DELETE { ?x a ex:A } INSERT { ex:bad a ex:A, ex:B } WHERE { ?x a ex:A }",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
+    assert_state(
+        &server,
+        "after rejection",
+        &["ex:s a ex:A"],
+        &["ex:bad a ex:A"],
+    )
+    .await;
 
-        accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
-        assert_state(&server, "after deleting the support", &[], &["ex:s a ex:A"]).await;
-        server.shutdown().await;
-    }
+    accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
+    assert_state(&server, "after deleting the support", &[], &["ex:s a ex:A"]).await;
+    server.shutdown().await;
 }
+per_route!(
+    delete_where_of_derived_only_quad,
+    delete_where_of_derived_only_quad_is_a_no_op_and_never_promoted_root,
+    delete_where_of_derived_only_quad_is_a_no_op_and_never_promoted_dataset
+);
 
 // ── A quad that is both a base fact and derived ──────────────────────────────
 
 /// `DELETE DATA` of a quad that is both asserted and derived removes the
 /// base fact: the quad stays visible while derived, and goes with its
 /// support.
-#[tokio::test]
-async fn delete_data_of_base_and_derived_quad_removes_the_base_fact() {
-    for route in ROUTES {
-        with_restart(
-            SEED_RULES,
-            |server| async move {
-                accepted(&server, route, "INSERT DATA { ex:s a ex:Seed, ex:A . }").await;
-                accepted(&server, route, "DELETE DATA { ex:s a ex:A . }").await;
-                assert_state(&server, "after DELETE DATA", &["ex:s a ex:A"], &[]).await;
-                accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
-                server
-            },
-            &[],
-            &["ex:s a ex:A", "ex:s a ex:Seed"],
-        )
-        .await;
-    }
+async fn delete_data_of_base_and_derived_quad(route: Route) {
+    with_restart(
+        SEED_RULES,
+        |server| async move {
+            accepted(&server, route, "INSERT DATA { ex:s a ex:Seed, ex:A . }").await;
+            accepted(&server, route, "DELETE DATA { ex:s a ex:A . }").await;
+            assert_state(&server, "after DELETE DATA", &["ex:s a ex:A"], &[]).await;
+            accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
+            server
+        },
+        &[],
+        &["ex:s a ex:A", "ex:s a ex:Seed"],
+    )
+    .await;
 }
+per_route!(
+    delete_data_of_base_and_derived_quad,
+    delete_data_of_base_and_derived_quad_removes_the_base_fact_root,
+    delete_data_of_base_and_derived_quad_removes_the_base_fact_dataset
+);
+
+/// Rolling back a rejected request that deleted a quad that is both a base
+/// fact and derived restores the base fact: it survives losing its
+/// derivation afterwards, live and after a restart.
+async fn rejected_delete_of_base_and_derived_quad(route: Route) {
+    with_restart(
+        SEED_RULES,
+        |server| async move {
+            accepted(&server, route, "INSERT DATA { ex:s a ex:Seed, ex:A . }").await;
+            let status = update(
+                &server,
+                route,
+                "DELETE DATA { ex:s a ex:A . } ; INSERT DATA { ex:bad a ex:A, ex:B . }",
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
+            accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
+            server
+        },
+        &["ex:s a ex:A"],
+        &["ex:s a ex:Seed", "ex:bad a ex:A"],
+    )
+    .await;
+}
+per_route!(
+    rejected_delete_of_base_and_derived_quad,
+    rejected_delete_of_base_and_derived_quad_keeps_the_base_fact_root,
+    rejected_delete_of_base_and_derived_quad_keeps_the_base_fact_dataset
+);
 
 // ── Graph deletion with rules that derive into the graph ─────────────────────
 
@@ -312,31 +357,62 @@ const AFTER_GRAPH_DROP_ABSENT: &[&str] = &[
     "GRAPH ex:g { ex:u a ex:C }",
 ];
 
-/// `DROP GRAPH`/`CLEAR GRAPH` delete the base facts of the graph. Derived
-/// quads in it that are still supported stay, those that lost support go,
-/// and the restarted server agrees.
+/// `op` deletes the base facts of `ex:g`. Derived quads in it that are
+/// still supported stay, those that lost support go, and the restarted
+/// server agrees.
+async fn graph_deletion_keeps_supported_derived_quads(op: &str) {
+    with_restart(
+        GRAPH_HEAD_RULES,
+        |server| async move {
+            accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
+            assert_state(
+                &server,
+                "before the drop",
+                &["GRAPH ex:g { ex:s a ex:A }", "GRAPH ex:g { ex:u a ex:C }"],
+                &[],
+            )
+            .await;
+            accepted(&server, Route::Dataset, op).await;
+            server
+        },
+        AFTER_GRAPH_DROP_PRESENT,
+        AFTER_GRAPH_DROP_ABSENT,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn drop_graph_deletes_base_facts_and_keeps_supported_derived_quads() {
-    for op in ["DROP GRAPH ex:g", "CLEAR GRAPH ex:g", "DROP NAMED", "CLEAR NAMED"] {
-        with_restart(
-            GRAPH_HEAD_RULES,
-            |server| async move {
-                accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
-                assert_state(
-                    &server,
-                    "before the drop",
-                    &["GRAPH ex:g { ex:s a ex:A }", "GRAPH ex:g { ex:u a ex:C }"],
-                    &[],
-                )
-                .await;
-                accepted(&server, Route::Dataset, op).await;
-                server
-            },
-            AFTER_GRAPH_DROP_PRESENT,
-            AFTER_GRAPH_DROP_ABSENT,
-        )
-        .await;
-    }
+    graph_deletion_keeps_supported_derived_quads("DROP GRAPH <http://example.org/g>").await;
+}
+
+#[tokio::test]
+async fn clear_graph_deletes_base_facts_and_keeps_supported_derived_quads() {
+    graph_deletion_keeps_supported_derived_quads("CLEAR GRAPH <http://example.org/g>").await;
+}
+
+#[tokio::test]
+async fn drop_named_deletes_base_facts_and_keeps_supported_derived_quads() {
+    graph_deletion_keeps_supported_derived_quads("DROP NAMED").await;
+}
+
+#[tokio::test]
+async fn clear_all_deletes_base_facts_and_keeps_no_unsupported_derived_quads() {
+    with_restart(
+        GRAPH_HEAD_RULES,
+        |server| async move {
+            accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
+            accepted(&server, Route::Dataset, "CLEAR ALL").await;
+            server
+        },
+        &[],
+        &[
+            "GRAPH ex:g { ex:s a ex:A }",
+            "GRAPH ex:g { ex:u a ex:C }",
+            "ex:s a ex:Seed",
+        ],
+    )
+    .await;
 }
 
 /// After the drop, the derived quad left in `ex:g` is still derived, not a
@@ -347,7 +423,7 @@ async fn drop_graph_does_not_turn_remaining_derived_quads_into_base_facts() {
         GRAPH_HEAD_RULES,
         |server| async move {
             accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
-            accepted(&server, Route::Dataset, "DROP GRAPH ex:g").await;
+            accepted(&server, Route::Dataset, "DROP GRAPH <http://example.org/g>").await;
             accepted(&server, Route::Dataset, "DELETE DATA { ex:s a ex:Seed . }").await;
             server
         },
@@ -369,7 +445,7 @@ async fn rejected_request_with_drop_graph_does_not_promote_derived_quads() {
             let status = update(
                 &server,
                 Route::Dataset,
-                "DROP GRAPH ex:g ; INSERT DATA { ex:bad a ex:A, ex:B . }",
+                "DROP GRAPH <http://example.org/g> ; INSERT DATA { ex:bad a ex:A, ex:B . }",
             )
             .await;
             assert_eq!(status, StatusCode::CONFLICT);
@@ -405,31 +481,36 @@ const GUARDED_DATA: &str = "INSERT DATA { ex:s a ex:Seed . GRAPH ex:g { ex:s a e
 /// A `DROP GRAPH` that the reasoner itself rejects (it removes the guard)
 /// rolls back without turning the derived `ex:A` in `ex:g` into a base
 /// fact.
-#[tokio::test]
-async fn rejected_drop_graph_does_not_promote_derived_quads() {
-    for route in ROUTES {
-        with_restart(
-            GUARDED_GRAPH_RULES,
-            |server| async move {
-                accepted(&server, route, GUARDED_DATA).await;
-                let status = update(&server, route, "DROP GRAPH ex:g").await;
-                assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
-                assert_state(
-                    &server,
-                    "after rejection",
-                    &["GRAPH ex:g { ex:s a ex:Guard }", "GRAPH ex:g { ex:s a ex:A }"],
-                    &[],
-                )
-                .await;
-                accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
-                server
-            },
-            &["GRAPH ex:g { ex:s a ex:Guard }"],
-            &["GRAPH ex:g { ex:s a ex:A }"],
-        )
-        .await;
-    }
+async fn rejected_drop_graph(route: Route) {
+    with_restart(
+        GUARDED_GRAPH_RULES,
+        |server| async move {
+            accepted(&server, route, GUARDED_DATA).await;
+            let status = update(&server, route, "DROP GRAPH <http://example.org/g>").await;
+            assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
+            assert_state(
+                &server,
+                "after rejection",
+                &[
+                    "GRAPH ex:g { ex:s a ex:Guard }",
+                    "GRAPH ex:g { ex:s a ex:A }",
+                ],
+                &[],
+            )
+            .await;
+            accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
+            server
+        },
+        &["GRAPH ex:g { ex:s a ex:Guard }"],
+        &["GRAPH ex:g { ex:s a ex:A }"],
+    )
+    .await;
 }
+per_route!(
+    rejected_drop_graph,
+    rejected_drop_graph_does_not_promote_derived_quads_root,
+    rejected_drop_graph_does_not_promote_derived_quads_dataset
+);
 
 /// `CLEAR DEFAULT` with a default-graph fact derived from a named graph
 /// (#776): the derived fact is not a base fact of the default graph, so it
@@ -464,10 +545,14 @@ async fn gsp(
 ) -> StatusCode {
     let mut req = server.client.request(method, url);
     if let Some(body) = body {
-        req = req.header("content-type", "text/turtle").body(body.to_string());
+        req = req
+            .header("content-type", "text/turtle")
+            .body(body.to_string());
     }
     req.send().await.expect("GSP request failed").status()
 }
+
+const NEW_TURTLE: &str = "<http://example.org/w> a <http://example.org/New> .";
 
 /// GSP `DELETE` of a graph deletes its base facts only; derived quads in
 /// it that are still supported stay, and the restarted server agrees.
@@ -477,13 +562,8 @@ async fn gsp_delete_deletes_base_facts_and_keeps_supported_derived_quads() {
         GRAPH_HEAD_RULES,
         |server| async move {
             accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
-            let status = gsp(
-                &server,
-                reqwest::Method::DELETE,
-                server.gsp_named_graph_url(G),
-                None,
-            )
-            .await;
+            let url = server.gsp_named_graph_url(G);
+            let status = gsp(&server, reqwest::Method::DELETE, url, None).await;
             assert!(status.is_success(), "GSP DELETE failed: {status}");
             server
         },
@@ -505,13 +585,8 @@ async fn gsp_put_replaces_base_facts_and_keeps_supported_derived_quads() {
         GRAPH_HEAD_RULES,
         |server| async move {
             accepted(&server, Route::Dataset, GRAPH_HEAD_DATA).await;
-            let status = gsp(
-                &server,
-                reqwest::Method::PUT,
-                server.gsp_named_graph_url(G),
-                Some("<http://example.org/w> a <http://example.org/New> ."),
-            )
-            .await;
+            let url = server.gsp_named_graph_url(G);
+            let status = gsp(&server, reqwest::Method::PUT, url, Some(NEW_TURTLE)).await;
             assert!(status.is_success(), "GSP PUT failed: {status}");
             server
         },
@@ -521,37 +596,95 @@ async fn gsp_put_replaces_base_facts_and_keeps_supported_derived_quads() {
     .await;
 }
 
-/// A GSP `DELETE`/`PUT` that the reasoner rejects (it removes the guard)
-/// rolls back without turning the derived `ex:A` in `ex:g` into a base
-/// fact. Live store only: GSP still writes the changelog before applying
-/// (#883).
+/// A GSP request on `ex:g` that the reasoner rejects while deleting the
+/// guard rolls back without turning the derived `ex:A` in `ex:g` into a
+/// base fact. Live store only: GSP still writes the changelog before
+/// applying (#883).
+async fn rejected_gsp_on_guarded_graph(method: reqwest::Method) {
+    let server = common::TestServer::start_writable("").await;
+    load_rules(&server, GUARDED_GRAPH_RULES).await;
+    accepted(&server, Route::Dataset, GUARDED_DATA).await;
+    let body = (method == reqwest::Method::PUT).then_some(NEW_TURTLE);
+    let url = server.gsp_named_graph_url(G);
+    let status = gsp(&server, method.clone(), url, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{method}");
+    assert_state(
+        &server,
+        "after rejection",
+        &[
+            "GRAPH ex:g { ex:s a ex:Guard }",
+            "GRAPH ex:g { ex:s a ex:A }",
+        ],
+        &["GRAPH ex:g { ex:w a ex:New }"],
+    )
+    .await;
+    accepted(&server, Route::Dataset, "DELETE DATA { ex:s a ex:Seed . }").await;
+    assert_state(
+        &server,
+        "after deleting the support",
+        &["GRAPH ex:g { ex:s a ex:Guard }"],
+        &["GRAPH ex:g { ex:s a ex:A }"],
+    )
+    .await;
+    server.shutdown().await;
+}
+
 #[tokio::test]
-async fn rejected_gsp_delete_and_put_do_not_promote_derived_quads() {
-    for method in [reqwest::Method::DELETE, reqwest::Method::PUT] {
-        let server = common::TestServer::start_writable("").await;
-        load_rules(&server, GUARDED_GRAPH_RULES).await;
-        accepted(&server, Route::Dataset, GUARDED_DATA).await;
-        let body = (method == reqwest::Method::PUT)
-            .then_some("<http://example.org/w> a <http://example.org/New> .");
-        let status = gsp(&server, method.clone(), server.gsp_named_graph_url(G), body).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{method}");
-        assert_state(
-            &server,
-            "after rejection",
-            &["GRAPH ex:g { ex:s a ex:Guard }", "GRAPH ex:g { ex:s a ex:A }"],
-            &["GRAPH ex:g { ex:w a ex:New }"],
-        )
-        .await;
-        accepted(&server, Route::Dataset, "DELETE DATA { ex:s a ex:Seed . }").await;
-        assert_state(
-            &server,
-            "after deleting the support",
-            &["GRAPH ex:g { ex:s a ex:Guard }"],
-            &["GRAPH ex:g { ex:s a ex:A }"],
-        )
-        .await;
-        server.shutdown().await;
-    }
+async fn rejected_gsp_delete_does_not_promote_derived_quads() {
+    rejected_gsp_on_guarded_graph(reqwest::Method::DELETE).await;
+}
+
+#[tokio::test]
+async fn rejected_gsp_put_does_not_promote_derived_quads() {
+    rejected_gsp_on_guarded_graph(reqwest::Method::PUT).await;
+}
+
+/// A GSP `PUT` of the default graph whose old content includes a derived
+/// quad (`ex:s a ex:A`, derived from `ex:Seed` in `ex:h`) and whose new
+/// content is a contradiction: the deletes go through, the inserts are
+/// rejected, and the rollback must not turn the derived quad into a base
+/// fact. Live store only (#883).
+#[tokio::test]
+async fn gsp_put_rejected_on_insert_does_not_promote_derived_quads() {
+    let server = common::TestServer::start_writable("").await;
+    load_rules(
+        &server,
+        "prefix ex: <http://example.org/>
+ex:A [?x] :- ex:Seed [?x] ?g .
+false :- ex:A [?x], ex:B [?x] .
+",
+    )
+    .await;
+    accepted(
+        &server,
+        Route::Dataset,
+        "INSERT DATA { ex:t a ex:Other . GRAPH ex:h { ex:s a ex:Seed . } }",
+    )
+    .await;
+    assert_state(&server, "before PUT", &["ex:s a ex:A"], &[]).await;
+    let status = gsp(
+        &server,
+        reqwest::Method::PUT,
+        server.gsp_default_url(),
+        Some("<http://example.org/bad> a <http://example.org/A>, <http://example.org/B> ."),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_state(
+        &server,
+        "after rejection",
+        &["ex:s a ex:A", "ex:t a ex:Other"],
+        &["ex:bad a ex:A"],
+    )
+    .await;
+    accepted(
+        &server,
+        Route::Dataset,
+        "DELETE DATA { GRAPH ex:h { ex:s a ex:Seed . } }",
+    )
+    .await;
+    assert_state(&server, "after deleting the support", &[], &["ex:s a ex:A"]).await;
+    server.shutdown().await;
 }
 
 // ── Transactions ──────────────────────────────────────────────────────────────
@@ -608,22 +741,71 @@ async fn transaction_delete_of_derived_only_quad_is_a_no_op() {
     server.shutdown().await;
 }
 
-/// A rejected commit that deleted a derived-only quad does not promote it,
-/// whether the reasoner rejects it or the `owl:Nothing` check does (the
-/// commit's own undo path).
+/// A rejected commit that deleted a derived-only quad does not promote it.
+/// `rules` decides who rejects it: the reasoner, or the `owl:Nothing`
+/// check (the commit's own undo path).
+async fn rejected_transaction_commit(rules: &str) {
+    let server = common::TestServer::start_writable("").await;
+    load_rules(&server, rules).await;
+    accepted(&server, Route::Root, "INSERT DATA { ex:s a ex:Seed . }").await;
+    let tx = begin_transaction(&server).await;
+    buffer(&server, &tx, "DELETE DATA { ex:s a ex:A . }").await;
+    buffer(&server, &tx, "INSERT DATA { ex:bad a ex:A, ex:B . }").await;
+    assert_eq!(commit(&server, &tx).await, StatusCode::CONFLICT);
+    assert_state(
+        &server,
+        "after rejection",
+        &["ex:s a ex:A"],
+        &["ex:bad a ex:A"],
+    )
+    .await;
+    accepted(&server, Route::Root, "DELETE DATA { ex:s a ex:Seed . }").await;
+    assert_state(&server, "after deleting the support", &[], &["ex:s a ex:A"]).await;
+    server.shutdown().await;
+}
+
 #[tokio::test]
-async fn rejected_transaction_commit_does_not_promote_derived_quad() {
-    for rules in [SEED_RULES, SEED_NOTHING_RULES] {
-        let server = common::TestServer::start_writable("").await;
-        load_rules(&server, rules).await;
-        accepted(&server, Route::Root, "INSERT DATA { ex:s a ex:Seed . }").await;
-        let tx = begin_transaction(&server).await;
-        buffer(&server, &tx, "DELETE DATA { ex:s a ex:A . }").await;
-        buffer(&server, &tx, "INSERT DATA { ex:bad a ex:A, ex:B . }").await;
-        assert_eq!(commit(&server, &tx).await, StatusCode::CONFLICT, "{rules}");
-        assert_state(&server, "after rejection", &["ex:s a ex:A"], &["ex:bad a ex:A"]).await;
-        accepted(&server, Route::Root, "DELETE DATA { ex:s a ex:Seed . }").await;
-        assert_state(&server, "after deleting the support", &[], &["ex:s a ex:A"]).await;
-        server.shutdown().await;
-    }
+async fn contradiction_rejected_transaction_commit_does_not_promote_derived_quad() {
+    rejected_transaction_commit(SEED_RULES).await;
+}
+
+#[tokio::test]
+async fn owl_nothing_rejected_transaction_commit_does_not_promote_derived_quad() {
+    rejected_transaction_commit(SEED_NOTHING_RULES).await;
+}
+
+/// Rolling back a rejected commit that deleted a quad that is both a base
+/// fact and derived restores the base fact.
+async fn rejected_transaction_commit_of_base_and_derived_quad(rules: &str) {
+    let server = common::TestServer::start_writable("").await;
+    load_rules(&server, rules).await;
+    accepted(
+        &server,
+        Route::Root,
+        "INSERT DATA { ex:s a ex:Seed, ex:A . }",
+    )
+    .await;
+    let tx = begin_transaction(&server).await;
+    buffer(&server, &tx, "DELETE DATA { ex:s a ex:A . }").await;
+    buffer(&server, &tx, "INSERT DATA { ex:bad a ex:A, ex:B . }").await;
+    assert_eq!(commit(&server, &tx).await, StatusCode::CONFLICT);
+    accepted(&server, Route::Root, "DELETE DATA { ex:s a ex:Seed . }").await;
+    assert_state(
+        &server,
+        "after deleting the derivation",
+        &["ex:s a ex:A"],
+        &[],
+    )
+    .await;
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn contradiction_rejected_transaction_commit_keeps_base_fact() {
+    rejected_transaction_commit_of_base_and_derived_quad(SEED_RULES).await;
+}
+
+#[tokio::test]
+async fn owl_nothing_rejected_transaction_commit_keeps_base_fact() {
+    rejected_transaction_commit_of_base_and_derived_quad(SEED_NOTHING_RULES).await;
 }

@@ -20,7 +20,7 @@ Contact: hovlanddag@gmail.com
 use crate::{
     AppState,
     persistence::{LogEntry, to_repr},
-    reasoner_delta::apply_reasoner_delta,
+    reasoner_delta::{apply_reasoner_delta, extensional_graph_quads},
     serialize::{
         serialize_graph, serialize_nquads, serialize_nquads_graph, serialize_trig,
         serialize_trig_graph,
@@ -321,14 +321,6 @@ pub(crate) fn translate_default_graph_quads(
         .collect()
 }
 
-/// Collect all quads in `graph_id` from `store` (already in main-store IDs).
-fn collect_graph_quads(
-    store: &dag_rdf::Datastore,
-    graph_id: GraphElementId,
-) -> Vec<dag_rdf::ingress::Quad> {
-    store.named_graphs.get_graph(graph_id).collect()
-}
-
 fn graph_iri_for(tmp: &dag_rdf::Datastore, graph_id: GraphElementId) -> Option<String> {
     if graph_id == DEFAULT_GRAPH_ELEMENT_ID {
         return None;
@@ -559,13 +551,10 @@ pub async fn gsp_put_inner(
 
     let reasoner_slot = state.reasoner.read().await;
     if let Some(ref reasoner_arc) = *reasoner_slot {
-        let old_quads = collect_graph_quads(&store, graph_id);
+        // Only the base facts of the graph are replaced (#888).
+        let existing_old = extensional_graph_quads(&store, &[graph_id]);
         let new_quads = translate_default_graph_quads(&tmp, &mut store, graph_id);
         let mut reasoner = reasoner_arc.lock().await;
-        let existing_old: Vec<_> = old_quads
-            .into_iter()
-            .filter(|q| store.named_graphs.contains(q))
-            .collect();
         // See https://github.com/daghovland/rdf-datalog/issues/301: a genuine
         // Contradiction from client-supplied data is rolled back and reported
         // as 409/500 instead of panicking.
@@ -640,11 +629,8 @@ pub async fn gsp_delete_inner(
 
     let reasoner_slot = state.reasoner.read().await;
     if let Some(ref reasoner_arc) = *reasoner_slot {
-        let old_quads = collect_graph_quads(&store, graph_id);
-        let existing: Vec<_> = old_quads
-            .into_iter()
-            .filter(|q| store.named_graphs.contains(q))
-            .collect();
+        // Only the base facts of the graph are deleted (#888).
+        let existing = extensional_graph_quads(&store, &[graph_id]);
         let mut reasoner = reasoner_arc.lock().await;
         // See https://github.com/daghovland/rdf-datalog/issues/301.
         if let Err(e) = apply_reasoner_delta(&mut reasoner, &mut store, &existing, &[]) {
@@ -1015,12 +1001,9 @@ pub async fn direct_gsp_put(
 
     let reasoner_slot = state.reasoner.read().await;
     if let Some(ref reasoner_arc) = *reasoner_slot {
-        let old_quads = collect_graph_quads(&store, graph_id);
+        // Only the base facts of the graph are replaced (#888).
+        let existing_old = extensional_graph_quads(&store, &[graph_id]);
         let new_quads = translate_default_graph_quads(&tmp, &mut store, graph_id);
-        let existing_old: Vec<_> = old_quads
-            .into_iter()
-            .filter(|q| store.named_graphs.contains(q))
-            .collect();
         let mut reasoner = reasoner_arc.lock().await;
         // See https://github.com/daghovland/rdf-datalog/issues/301.
         if let Err(e) = apply_reasoner_delta(&mut reasoner, &mut store, &existing_old, &new_quads) {
@@ -1067,11 +1050,8 @@ pub async fn direct_gsp_delete(
 
     let reasoner_slot = state.reasoner.read().await;
     if let Some(ref reasoner_arc) = *reasoner_slot {
-        let old_quads = collect_graph_quads(&store, graph_id);
-        let existing: Vec<_> = old_quads
-            .into_iter()
-            .filter(|q| store.named_graphs.contains(q))
-            .collect();
+        // Only the base facts of the graph are deleted (#888).
+        let existing = extensional_graph_quads(&store, &[graph_id]);
         let mut reasoner = reasoner_arc.lock().await;
         // See https://github.com/daghovland/rdf-datalog/issues/301.
         if let Err(e) = apply_reasoner_delta(&mut reasoner, &mut store, &existing, &[]) {

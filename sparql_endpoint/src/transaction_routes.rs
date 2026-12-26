@@ -19,7 +19,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! Related: [#125](https://github.com/daghovland/rdf-datalog/issues/125)
 
-use crate::reasoner_delta::apply_reasoner_delta;
+use crate::reasoner_delta::{apply_reasoner_delta, is_deletable};
 use crate::{AppState, constraints};
 use axum::{
     Json,
@@ -85,25 +85,29 @@ pub async fn transaction_commit(
             .into_response();
     }
 
-    // Compute net deletes: quads to remove that actually exist in the store.
+    // Compute net deletes: base facts to remove that actually exist in the
+    // store. Deleting a quad that is only derived is a no-op (#888).
     let net_deletes: Vec<_> = tx
         .pending_deletes
         .iter()
         .copied()
-        .filter(|q| store.named_graphs.contains(q))
+        .filter(|q| is_deletable(&store, q))
         .collect();
     for &q in &net_deletes {
         store.remove_quad(q);
     }
 
-    // Compute net inserts: quads to add that weren't cancelled by a delete.
+    // Compute net inserts: quads to add that weren't cancelled by a delete
+    // and aren't already base facts. A re-asserted base fact is no change,
+    // and listing it here would make the owl:Nothing undo below delete it
+    // (the same rule as `sparql_update::flush_pending_delta`, #877).
     let delete_set: std::collections::HashSet<dag_rdf::ingress::Quad> =
         net_deletes.iter().copied().collect();
     let net_inserts: Vec<_> = tx
         .pending_inserts
         .iter()
         .copied()
-        .filter(|q| !delete_set.contains(q))
+        .filter(|q| !delete_set.contains(q) && !store.named_graphs.is_extensional(q))
         .collect();
     for &q in &net_inserts {
         store.add_quad(q);

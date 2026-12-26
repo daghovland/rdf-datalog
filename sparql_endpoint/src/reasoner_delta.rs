@@ -21,11 +21,17 @@ Contact: hovlanddag@gmail.com
 //! and rebuilds a consistent derived closure from the surviving base facts via
 //! [`IncrementalReasoner::rebuild_from_base`], so callers can map the error to
 //! a clean 4xx response instead of crashing or leaving the store corrupted.
+//!
+//! The module also holds the shared filter every deletion path uses to keep
+//! only extensional (base) facts: deletion acts on base facts only, and a
+//! quad that is only derived cannot be deleted directly (decision 11 in
+//! `backlog/decisions/decision-11.ttl`,
+//! [#888](https://github.com/daghovland/rdf-datalog/issues/888)).
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use dag_rdf::Datastore;
 use dag_rdf::ingress::Quad;
+use dag_rdf::{Datastore, GraphElementId};
 use datalog::IncrementalReasoner;
 use std::fmt;
 
@@ -77,7 +83,41 @@ impl IntoResponse for DeltaError {
     }
 }
 
+/// Whether a request may delete `q`: only extensional (base) facts can be
+/// deleted. Deleting a quad that is only derived is a no-op, and deleting a
+/// quad that is both a base fact and derived removes the base fact; the
+/// quad stays visible while it is still derived. Without a reasoner there
+/// are no derived quads, so this is plain presence. See
+/// [#888](https://github.com/daghovland/rdf-datalog/issues/888).
+///
+/// Every deletion path filters its deletes with this (or with
+/// [`extensional_graph_quads`]) before touching the store or the reasoner.
+/// Rolling back a delete re-adds the quad as a base fact, so letting a
+/// derived-only quad through would promote it to a base fact on rollback.
+pub(crate) fn is_deletable(store: &Datastore, q: &Quad) -> bool {
+    store.named_graphs.is_extensional(q)
+}
+
+/// The extensional (base) quads of `graph_ids`: what deleting those graphs
+/// deletes. Derived quads in them are left to reasoner maintenance, which
+/// removes those that lose their support. See [`is_deletable`].
+pub(crate) fn extensional_graph_quads(
+    store: &Datastore,
+    graph_ids: &[GraphElementId],
+) -> Vec<Quad> {
+    graph_ids
+        .iter()
+        .flat_map(|&id| store.named_graphs.get_graph(id))
+        .filter(|q| is_deletable(store, q))
+        .collect()
+}
+
 /// Apply `net_deletes` then `net_inserts` to `store` via `reasoner`.
+///
+/// `net_deletes` must be base facts (see [`is_deletable`]); callers may
+/// already have removed them from `store`. Quads in `net_deletes` that are
+/// present but only derived are dropped here as a guard, since rolling back
+/// a delete re-adds the quad as a base fact.
 ///
 /// On success, `store` reflects the delta as applied by `reasoner` (matching
 /// the existing call sites' behaviour). On a genuine contradiction, the delta
@@ -97,10 +137,15 @@ pub fn apply_reasoner_delta(
     net_deletes: &[Quad],
     net_inserts: &[Quad],
 ) -> Result<(), DeltaError> {
+    let net_deletes: Vec<Quad> = net_deletes
+        .iter()
+        .copied()
+        .filter(|q| !store.named_graphs.contains(q) || is_deletable(store, q))
+        .collect();
     let mut contradiction: Option<String> = None;
 
     if !net_deletes.is_empty()
-        && let Err(e) = reasoner.apply_deletions(store, net_deletes)
+        && let Err(e) = reasoner.apply_deletions(store, &net_deletes)
     {
         contradiction = Some(e.to_string());
     }
@@ -118,8 +163,12 @@ pub fn apply_reasoner_delta(
         for &q in net_inserts {
             store.remove_quad(q);
         }
-        for &q in net_deletes {
+        // The deletes were base facts before this call. Re-add them as base
+        // facts even if the reasoner has re-derived them in the meantime,
+        // which would leave them present but marked as derived.
+        for &q in &net_deletes {
             store.add_quad(q);
+            store.named_graphs.intensional_quads.remove(&q);
         }
         if let Err(e2) = reasoner.rebuild_from_base(store) {
             return Err(DeltaError::RollbackFailed(format!(
