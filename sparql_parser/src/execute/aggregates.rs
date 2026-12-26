@@ -163,13 +163,19 @@ pub(crate) fn eval_expr_in_group(
 }
 
 /// Evaluate a HAVING expression as a boolean, with aggregates computed over the group.
+///
+/// `active_graph` is the query's own active graph (from `FROM <g>`, the
+/// union default graph, or the real default graph), so that
+/// `EXISTS`/`NOT EXISTS` in `HAVING` sees the same data as `FILTER EXISTS`
+/// does. See issue #857.
 pub(crate) fn eval_having_expr(
     expr: &Expression,
     group: &[PartialSub],
     datastore: &Datastore,
+    active_graph: &ActiveGraph,
 ) -> bool {
     let rep = group.first().cloned().unwrap_or_default();
-    eval_having_bool(expr, group, &rep, datastore).unwrap_or(false)
+    eval_having_bool(expr, group, &rep, datastore, active_graph).unwrap_or(false)
 }
 
 pub(crate) fn eval_having_bool(
@@ -177,17 +183,22 @@ pub(crate) fn eval_having_bool(
     group: &[PartialSub],
     rep: &PartialSub,
     datastore: &Datastore,
+    active_graph: &ActiveGraph,
 ) -> Option<bool> {
     match expr {
         Expression::Binary(left, op, right) => match op {
             BinaryOp::And => {
-                let l = eval_having_bool(left, group, rep, datastore).unwrap_or(false);
-                let r = eval_having_bool(right, group, rep, datastore).unwrap_or(false);
+                let l =
+                    eval_having_bool(left, group, rep, datastore, active_graph).unwrap_or(false);
+                let r =
+                    eval_having_bool(right, group, rep, datastore, active_graph).unwrap_or(false);
                 Some(l && r)
             }
             BinaryOp::Or => {
-                let l = eval_having_bool(left, group, rep, datastore).unwrap_or(false);
-                let r = eval_having_bool(right, group, rep, datastore).unwrap_or(false);
+                let l =
+                    eval_having_bool(left, group, rep, datastore, active_graph).unwrap_or(false);
+                let r =
+                    eval_having_bool(right, group, rep, datastore, active_graph).unwrap_or(false);
                 Some(l || r)
             }
             BinaryOp::Eq
@@ -212,14 +223,9 @@ pub(crate) fn eval_having_bool(
             _ => None,
         },
         Expression::Unary(UnaryOp::Not, inner) => {
-            Some(!eval_having_bool(inner, group, rep, datastore).unwrap_or(false))
+            Some(!eval_having_bool(inner, group, rep, datastore, active_graph).unwrap_or(false))
         }
-        _ => eval_expression_bool(
-            expr,
-            rep,
-            datastore,
-            &ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID),
-        ),
+        _ => eval_expression_bool(expr, rep, datastore, active_graph),
     }
 }
 

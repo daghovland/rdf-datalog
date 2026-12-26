@@ -1,0 +1,29 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:895 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_parser: HAVING EXISTS uses the query's active graph (#857)" ;
+    bl:number 895 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:857 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr895 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:857 ;
+    prov:startedAtTime "2026-12-26T00:40:20Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-26T00:43:20Z"^^xsd:dateTime .
+
+session:pr895Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #857, found while working on #834 (PR #854), reported that HAVING (EXISTS {...}) and HAVING (NOT EXISTS {...}) always ran their pattern against the real default graph. The cause was the fallback arm of eval_having_bool in sparql_parser/src/execute/aggregates.rs, which hardcoded ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID). The whole HAVING path had no active-graph parameter, so a query's own FROM <g>, or the union default graph FROM <urn:x-arq:UnionGraph>, was ignored there, even though FILTER EXISTS already used the caller's ActiveGraph. The fix follows the issue's own suggestion and reuses what #854 set up: eval_having_expr and eval_having_bool now take an &ActiveGraph and pass it on to eval_expression_bool, the same function FILTER EXISTS uses, so no second EXISTS evaluator was needed. Two call sites pass it in. The top-level SELECT arm of execute binds dataset_active_graph(...) once and uses it for both the WHERE evaluation and HAVING. execute_select_inner, used for grouped subqueries, passes on the active graph it inherits. The tests are in sparql_parser/tests/having_exists_active_graph_tests.rs. They cover EXISTS and NOT EXISTS under FROM <g>, both under union mode, the subquery path, a no-FROM control case, and GRAPH <g2> inside the EXISTS with FROM NAMED. The last two passed before the fix and guard against regressions. The task also asked for a test with several FROM clauses, but none was added: dataset_active_graph takes only the first FROM, and FROM NAMED is not applied by the executor at all. Those are general dataset-clause gaps, not HAVING bugs, and were filed as #897 instead of being folded into this fix." ;
+    agp:reasoningFor ghpull:895 ;
+    prov:wasGeneratedBy session:pr895 ;
+    prov:wasAttributedTo session:claudeOpus55 .
