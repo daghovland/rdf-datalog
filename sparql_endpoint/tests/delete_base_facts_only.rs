@@ -175,6 +175,24 @@ where
     server.shutdown().await;
 }
 
+/// Insert 50 unrelated `ex:Seed` facts (with their guards in `ex:g` when
+/// `guarded`), so the reasoner maintains a delete incrementally. Without
+/// them a delete touches a large share of a tiny closure, and
+/// `IncrementalReasoner::apply_deletions` takes its full-rematerialisation
+/// fallback instead, which would hide rollback bugs on the incremental
+/// path (see #876).
+async fn pad(server: &common::TestServer, route: Route, guarded: bool) {
+    let mut data = String::from("INSERT DATA {");
+    for i in 0..50 {
+        data.push_str(&format!(" ex:p{i} a ex:Seed ."));
+        if guarded {
+            data.push_str(&format!(" GRAPH ex:g {{ ex:p{i} a ex:Guard . }}"));
+        }
+    }
+    data.push_str(" }");
+    accepted(server, route, &data).await;
+}
+
 // ── DELETE DATA of a derived-only quad ───────────────────────────────────────
 
 /// Deleting a quad that is only derived is accepted and changes nothing;
@@ -212,6 +230,7 @@ async fn rejected_delete_data(rules: &str, route: Route) {
         rules,
         |server| async move {
             accepted(&server, route, "INSERT DATA { ex:s a ex:Seed . }").await;
+            pad(&server, route, false).await;
             let status = update(
                 &server,
                 route,
@@ -295,6 +314,7 @@ async fn delete_data_of_base_and_derived_quad(route: Route) {
         SEED_RULES,
         |server| async move {
             accepted(&server, route, "INSERT DATA { ex:s a ex:Seed, ex:A . }").await;
+            pad(&server, route, false).await;
             accepted(&server, route, "DELETE DATA { ex:s a ex:A . }").await;
             assert_state(&server, "after DELETE DATA", &["ex:s a ex:A"], &[]).await;
             accepted(&server, route, "DELETE DATA { ex:s a ex:Seed . }").await;
@@ -319,6 +339,7 @@ async fn rejected_delete_of_base_and_derived_quad(route: Route) {
         SEED_RULES,
         |server| async move {
             accepted(&server, route, "INSERT DATA { ex:s a ex:Seed, ex:A . }").await;
+            pad(&server, route, false).await;
             let status = update(
                 &server,
                 route,
@@ -486,6 +507,7 @@ async fn rejected_drop_graph(route: Route) {
         GUARDED_GRAPH_RULES,
         |server| async move {
             accepted(&server, route, GUARDED_DATA).await;
+            pad(&server, route, true).await;
             let status = update(&server, route, "DROP GRAPH <http://example.org/g>").await;
             assert_eq!(status, StatusCode::CONFLICT, "{route:?}");
             assert_state(
@@ -748,6 +770,7 @@ async fn rejected_transaction_commit(rules: &str) {
     let server = common::TestServer::start_writable("").await;
     load_rules(&server, rules).await;
     accepted(&server, Route::Root, "INSERT DATA { ex:s a ex:Seed . }").await;
+    pad(&server, Route::Root, false).await;
     let tx = begin_transaction(&server).await;
     buffer(&server, &tx, "DELETE DATA { ex:s a ex:A . }").await;
     buffer(&server, &tx, "INSERT DATA { ex:bad a ex:A, ex:B . }").await;
@@ -785,6 +808,7 @@ async fn rejected_transaction_commit_of_base_and_derived_quad(rules: &str) {
         "INSERT DATA { ex:s a ex:Seed, ex:A . }",
     )
     .await;
+    pad(&server, Route::Root, false).await;
     let tx = begin_transaction(&server).await;
     buffer(&server, &tx, "DELETE DATA { ex:s a ex:A . }").await;
     buffer(&server, &tx, "INSERT DATA { ex:bad a ex:A, ex:B . }").await;
