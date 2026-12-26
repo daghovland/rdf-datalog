@@ -706,6 +706,105 @@ pub enum PreparedOp {
     },
 }
 
+impl PreparedOp {
+    /// `CLEAR`/`DROP` ops, which [`apply_prepared_update_with_options`]
+    /// applies eagerly, flushing the buffered delta before them (#782).
+    fn is_eager(&self) -> bool {
+        matches!(
+            self,
+            PreparedOp::ClearDefault
+                | PreparedOp::ClearNamed
+                | PreparedOp::ClearAll
+                | PreparedOp::ClearGraph(_)
+                | PreparedOp::DropDefault
+                | PreparedOp::DropNamed
+                | PreparedOp::DropAll
+                | PreparedOp::DropGraph(_)
+        )
+    }
+}
+
+/// An update that [`apply_prepared_update_with_options`] applied to the
+/// live store, kept so the caller can still undo it as a whole.
+///
+/// Callers undo it with [`Self::roll_back`] when a check that runs after
+/// the apply fails: the `owl:Nothing` constraint check, or writing the
+/// request's changelog entries. The changelog is written only after the
+/// update has been applied and checked, so a rejected request never
+/// reaches it. See [#877](https://github.com/daghovland/rdf-datalog/issues/877).
+pub struct AppliedUpdate {
+    /// Base quads this request added that were not already base quads.
+    pub net_inserts: Vec<ingress::Quad>,
+    /// Quads this request deleted (not counting `CLEAR`/`DROP`).
+    pub net_deletes: Vec<ingress::Quad>,
+    /// Store state before the request, kept only for requests with an
+    /// eager `CLEAR`/`DROP`, whose effect `net_inserts`/`net_deletes` do not
+    /// record.
+    snapshot: Option<Datastore>,
+}
+
+impl fmt::Debug for AppliedUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppliedUpdate")
+            .field("net_inserts", &self.net_inserts)
+            .field("net_deletes", &self.net_deletes)
+            .field("has_snapshot", &self.snapshot.is_some())
+            .finish()
+    }
+}
+
+impl AppliedUpdate {
+    /// Undo the whole request: restore the pre-request snapshot if there
+    /// is one, otherwise apply the inverse net delta (through `reasoner`,
+    /// if present, so derived facts follow).
+    ///
+    /// The pre-request state was consistent, so a contradiction while
+    /// undoing indicates a bug; it is returned as [`UpdateError::Other`].
+    pub fn roll_back(
+        self,
+        store: &mut Datastore,
+        reasoner: Option<&mut IncrementalReasoner>,
+    ) -> Result<(), UpdateError> {
+        if let Some(snapshot) = self.snapshot {
+            return restore_snapshot(store, snapshot, reasoner);
+        }
+        match reasoner {
+            Some(r) => apply_reasoner_delta(r, store, &self.net_inserts, &self.net_deletes)
+                .map_err(|e| UpdateError::Other(e.to_string())),
+            None => {
+                for &q in &self.net_inserts {
+                    store.remove_quad(q);
+                }
+                for &q in &self.net_deletes {
+                    store.add_quad(q);
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Replace `store` with `snapshot` (taken before the request) and rebuild
+/// `reasoner`'s bookkeeping from the restored base facts. The generation
+/// still moves forward, so ETags never repeat.
+fn restore_snapshot(
+    store: &mut Datastore,
+    snapshot: Datastore,
+    reasoner: Option<&mut IncrementalReasoner>,
+) -> Result<(), UpdateError> {
+    let generation = store.generation;
+    *store = snapshot;
+    store.generation = generation + 1;
+    if let Some(r) = reasoner {
+        r.rebuild_from_base(store).map_err(|e| {
+            UpdateError::Other(format!(
+                "failed to restore the pre-request state (store may be inconsistent): {e}"
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 /// Parse `ops`, build WAL entries, and return prepared ops ready for apply.
 ///
 /// This is the first half of the update path.  Call it while holding the store
@@ -964,10 +1063,10 @@ pub(crate) fn translate_to_main_ids(store: &mut Datastore, tmp: &Datastore) -> V
 /// immediately. If any operation returns an error (e.g. a rejected
 /// `LOAD`), the function returns immediately; any buffered-but-not-yet-
 /// flushed inserts/deletes never reach the live store, so they are
-/// effectively rolled back (ops already flushed by an earlier `CLEAR`/
-/// `DROP` in the same request, see below, are not retroactively undone —
-/// this matches the pre-existing behaviour where eager ops were never
-/// covered by this atomicity guarantee either).
+/// effectively rolled back. Ops already flushed by an earlier `CLEAR`/
+/// `DROP` in the same request (see below) are undone by restoring a
+/// snapshot of the store taken before the request (see
+/// [#877](https://github.com/daghovland/rdf-datalog/issues/877)).
 ///
 /// `PatternUpdate` WHERE clauses evaluate against a clone of the live store
 /// with the pending delta applied so they see inserts/deletes from earlier
@@ -1106,11 +1205,13 @@ fn flush_pending_delta(
         store.remove_quad(q);
     }
 
-    // Only insert quads not cancelled by a matching delete.
+    // Only insert quads not cancelled by a matching delete, and not already
+    // base facts: a re-asserted base fact is no change, and listing it here
+    // would make a rollback of this request delete it (#877).
     let net_inserts: Vec<_> = pending_inserts
         .iter()
         .copied()
-        .filter(|q| !delete_set.contains(q))
+        .filter(|q| !delete_set.contains(q) && !store.named_graphs.is_extensional(q))
         .collect();
     for &q in &net_inserts {
         store.add_quad(q);
@@ -1128,18 +1229,18 @@ fn flush_pending_delta(
     Ok((net_inserts, net_deletes))
 }
 
-/// Returns the net delta `(net_inserts, net_deletes)` actually applied to
-/// the live store.  Callers such as [`crate::query`] use this to roll back
-/// the transaction if a constraint check (e.g. `owl:Nothing` instances) fails
-/// after reasoning.
+/// Returns the [`AppliedUpdate`], which callers such as [`crate::query`]
+/// use to roll the whole request back if a later check (e.g. `owl:Nothing`
+/// instances, or writing the changelog) fails.
 ///
-/// Related: [#127](https://github.com/daghovland/rdf-datalog/issues/127)
+/// Related: [#127](https://github.com/daghovland/rdf-datalog/issues/127),
+/// [#877](https://github.com/daghovland/rdf-datalog/issues/877)
 pub fn apply_prepared_update(
     store: &mut Datastore,
     ops: Vec<PreparedOp>,
     reasoner: Option<&mut IncrementalReasoner>,
     network: NetworkPolicy,
-) -> Result<(Vec<ingress::Quad>, Vec<ingress::Quad>), UpdateError> {
+) -> Result<AppliedUpdate, UpdateError> {
     apply_prepared_update_with_options(store, ops, reasoner, network, false)
 }
 
@@ -1150,7 +1251,45 @@ pub fn apply_prepared_update(
 /// `allow_loopback` must only be `true` from test code that needs `LOAD` to
 /// reach a wiremock server bound to `127.0.0.1`/`::1`. Every production call
 /// path goes through [`apply_prepared_update`], which always passes `false`.
+///
+/// The request is atomic (SPARQL 1.1 Update §2.2: "Each request SHOULD be
+/// treated atomically"): on any error, the live store and `reasoner` are
+/// back in their pre-request state. A request without `CLEAR`/`DROP`
+/// touches the live store only in its single final flush, which
+/// [`apply_reasoner_delta`] rolls back itself. A request with an eager
+/// `CLEAR`/`DROP` flushes more than once, so the store is cloned before
+/// it starts and restored on error. The clone is also kept in the returned
+/// [`AppliedUpdate`], for [`AppliedUpdate::roll_back`]. See
+/// [#877](https://github.com/daghovland/rdf-datalog/issues/877).
 pub fn apply_prepared_update_with_options(
+    store: &mut Datastore,
+    ops: Vec<PreparedOp>,
+    mut reasoner: Option<&mut IncrementalReasoner>,
+    network: NetworkPolicy,
+    allow_loopback: bool,
+) -> Result<AppliedUpdate, UpdateError> {
+    let snapshot = ops.iter().any(PreparedOp::is_eager).then(|| store.clone());
+    match apply_ops(store, ops, reasoner.as_deref_mut(), network, allow_loopback) {
+        Ok((net_inserts, net_deletes)) => Ok(AppliedUpdate {
+            net_inserts,
+            net_deletes,
+            snapshot,
+        }),
+        Err(e) => {
+            if let Some(snapshot) = snapshot {
+                restore_snapshot(store, snapshot, reasoner).map_err(|restore_err| {
+                    UpdateError::Other(format!("{restore_err} (original error: {e})"))
+                })?;
+            }
+            Err(e)
+        }
+    }
+}
+
+/// The op loop of [`apply_prepared_update_with_options`], without its
+/// whole-request rollback. Returns the accumulated `(net_inserts,
+/// net_deletes)` of every flush.
+fn apply_ops(
     store: &mut Datastore,
     ops: Vec<PreparedOp>,
     mut reasoner: Option<&mut IncrementalReasoner>,

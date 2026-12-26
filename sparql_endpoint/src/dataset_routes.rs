@@ -15,8 +15,8 @@ Contact: hovlanddag@gmail.com
 //! Spec: <https://jena.apache.org/documentation/fuseki2/fuseki-server-protocol.html>
 
 use crate::{
-    AppState, constraints, graph_store, query, reasoner_delta::apply_reasoner_delta,
-    registry::DatasetEntry, sparql_update,
+    AppState, constraints, graph_store, query, query::roll_back_update, registry::DatasetEntry,
+    sparql_update,
 };
 use axum::{
     extract::{Path, Query, State},
@@ -264,17 +264,6 @@ pub async fn dataset_update_post(
             }
         };
 
-    if let Some(ref changelog) = state.changelog {
-        let mut cl = changelog.lock().await;
-        if let Err(e) = cl.append_batch(&log_entries) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("persistence error: {e}"),
-            )
-                .into_response();
-        }
-    }
-
     // Per-dataset stores now each have their own reasoner slot (see
     // issue #390 / #469), which is `Some` when a ruleset is currently
     // loaded for this dataset, `None` otherwise.
@@ -299,69 +288,80 @@ pub async fn dataset_update_post(
     };
     let has_reasoner = reasoner_slot.is_some();
     drop(reasoner_slot);
-    match update_result {
-        Ok((net_inserts, net_deletes)) => {
-            // Check for owl:Nothing violations. Only meaningful when this
-            // request's store has a reasoner (see above).
-            // Related: https://github.com/daghovland/rdf-datalog/issues/127
-            if has_reasoner {
-                let violations = constraints::check_owl_nothing(&store, 10, 10);
-                if !violations.is_empty() {
-                    // Undo via the reasoner (swapped args: net_inserts are
-                    // now undone as deletions, net_deletes restored as
-                    // insertions) rather than a raw store mutation --
-                    // `apply_deletions`/`apply_insertions` themselves
-                    // remove/add the base quads (see their doc comments) *and*
-                    // cascade-retract/re-derive any dependent derived facts,
-                    // so a raw store-only revert would leave a derived fact
-                    // that depended on the rolled-back insert (e.g. the very
-                    // `owl:Nothing` instance that triggered this check)
-                    // orphaned in the store. This reverts to a state that
-                    // was already known-consistent (the pre-update
-                    // snapshot), so a Contradiction here would indicate a
-                    // bug rather than bad client data; surface it as a 500.
-                    // See https://github.com/daghovland/rdf-datalog/issues/301
-                    // and https://github.com/daghovland/rdf-datalog/issues/591
-                    let reasoner_slot = ds_state.reasoner.read().await;
-                    if let Some(ref reasoner_arc) = *reasoner_slot {
-                        let mut reasoner = reasoner_arc.lock().await;
-                        if let Err(e) = apply_reasoner_delta(
-                            &mut reasoner,
-                            &mut store,
-                            &net_inserts,
-                            &net_deletes,
-                        ) {
-                            return (
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                format!(
-                                    "failed to roll back after owl:Nothing violation \
-                                     (store may be inconsistent): {e}"
-                                ),
-                            )
-                                .into_response();
-                        }
-                    }
-                    let body = constraints::format_409_body(&violations);
-                    return (StatusCode::CONFLICT, body).into_response();
-                }
-            }
-            StatusCode::OK.into_response()
-        }
+    let applied = match update_result {
+        Ok(applied) => applied,
         // A genuine Contradiction is a rejected client update that has
         // already been rolled back, reported as 409 like `/sparql` does
         // (see `query.rs`), not as a server error. This was the HTTP 500 in
         // https://github.com/daghovland/rdf-datalog/issues/869.
-        Err(sparql_update::UpdateError::Contradiction(msg)) => (
-            StatusCode::CONFLICT,
-            format!("Transaction rejected: {msg}\n"),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Update execution error: {e}"),
-        )
-            .into_response(),
+        Err(sparql_update::UpdateError::Contradiction(msg)) => {
+            return (
+                StatusCode::CONFLICT,
+                format!("Transaction rejected: {msg}\n"),
+            )
+                .into_response();
+        }
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Update execution error: {e}"),
+            )
+                .into_response();
+        }
+    };
+
+    // Check for owl:Nothing violations. Only meaningful when this
+    // request's store has a reasoner (see above).
+    // Related: https://github.com/daghovland/rdf-datalog/issues/127
+    if has_reasoner {
+        let violations = constraints::check_owl_nothing(&store, 10, 10);
+        if !violations.is_empty() {
+            // Undo through the reasoner, not by a raw store mutation, so
+            // derived facts that depended on the rolled-back insert (e.g.
+            // the very `owl:Nothing` instance that triggered this check)
+            // are retracted too. This reverts to a state that was already
+            // known-consistent, so a failure here would indicate a bug
+            // rather than bad client data; surface it as a 500.
+            // See https://github.com/daghovland/rdf-datalog/issues/301
+            // and https://github.com/daghovland/rdf-datalog/issues/591
+            if let Err(e) = roll_back_update(applied, &mut store, &ds_state.reasoner).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!(
+                        "failed to roll back after owl:Nothing violation \
+                         (store may be inconsistent): {e}"
+                    ),
+                )
+                    .into_response();
+            }
+            let body = constraints::format_409_body(&violations);
+            return (StatusCode::CONFLICT, body).into_response();
+        }
     }
+
+    // Write the changelog only now that the update has been applied and
+    // accepted, still under the store write lock so commit order matches
+    // apply order. A rejected update never reaches the changelog. See the
+    // matching comment in `query.rs::run_update` and
+    // https://github.com/daghovland/rdf-datalog/issues/877.
+    if let Some(ref changelog) = state.changelog {
+        let mut cl = changelog.lock().await;
+        if let Err(e) = cl.append_batch(&log_entries) {
+            drop(cl);
+            let rollback = roll_back_update(applied, &mut store, &ds_state.reasoner).await;
+            let detail = match rollback {
+                Ok(()) => String::from("update rolled back"),
+                Err(re) => format!("rollback also failed, store may be inconsistent: {re}"),
+            };
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("persistence error: {e} ({detail})"),
+            )
+                .into_response();
+        }
+    }
+
+    StatusCode::OK.into_response()
 }
 
 fn urlencoding_decode(s: &str) -> String {
