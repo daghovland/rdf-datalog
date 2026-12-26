@@ -65,7 +65,6 @@ fn having_exists_without_from_uses_real_default_graph() {
 /// `FROM <urn:g>` makes `<urn:g>` the default graph; the flag lives only
 /// there, so `HAVING EXISTS` must find it.
 #[test]
-#[ignore = "red phase, fixed by #857"]
 fn having_exists_respects_from_graph() {
     let mut ds = Datastore::new(1_000);
     add_triple_in(&mut ds, Some("urn:g"), "urn:s", "urn:p", "urn:o");
@@ -87,7 +86,6 @@ fn having_exists_respects_from_graph() {
 /// active graph under `FROM <urn:g>`, so `HAVING NOT EXISTS` must keep
 /// the group.
 #[test]
-#[ignore = "red phase, fixed by #857"]
 fn having_not_exists_respects_from_graph() {
     let mut ds = Datastore::new(1_000);
     add_triple_in(&mut ds, Some("urn:g"), "urn:s", "urn:p", "urn:o");
@@ -108,7 +106,6 @@ fn having_not_exists_respects_from_graph() {
 /// Under the union default graph (#834), the grouped data and the flag
 /// sit in two different named graphs; both are part of the active graph.
 #[test]
-#[ignore = "red phase, fixed by #857"]
 fn having_exists_respects_union_default_graph() {
     let mut ds = Datastore::new(1_000);
     add_triple_in(&mut ds, Some("urn:g1"), "urn:s", "urn:p", "urn:o");
@@ -130,7 +127,6 @@ fn having_exists_respects_union_default_graph() {
 /// `HAVING NOT EXISTS` under union mode: the flag in a named graph is
 /// visible, so the group is dropped.
 #[test]
-#[ignore = "red phase, fixed by #857"]
 fn having_not_exists_respects_union_default_graph() {
     let mut ds = Datastore::new(1_000);
     add_triple_in(&mut ds, Some("urn:g1"), "urn:s", "urn:p", "urn:o");
@@ -175,7 +171,6 @@ fn having_exists_with_graph_inside_from_named() {
 /// A grouped subquery inherits the outer query's active graph, and its
 /// `HAVING EXISTS` must use that graph too.
 #[test]
-#[ignore = "red phase, fixed by #857"]
 fn having_exists_in_subquery_respects_outer_from_graph() {
     let mut ds = Datastore::new(1_000);
     add_triple_in(&mut ds, Some("urn:g"), "urn:s", "urn:p", "urn:o");
