@@ -42,7 +42,7 @@ impl SqlSource {
         // rather than going through `collect_rows`'s `Vec`-materializing
         // path the other two backends use — see #845.
         if let SqlConnection::MsSql(var_name) = &self.connection {
-            let sql = mssql_base_query_sql(&self.query);
+            let sql = base_query_sql(&self.query, SqlDialect::TSql);
             let row_limit = self.row_limit.unwrap_or(crate::MAX_SOURCE_ROWS);
             return Box::new(mssql::MssqlRowIter::new(var_name.clone(), sql, row_limit));
         }
@@ -53,7 +53,7 @@ impl SqlSource {
     }
 
     fn collect_rows(&self) -> Result<Vec<RawRow>, RmlError> {
-        let sql = base_query_sql(&self.query);
+        let sql = base_query_sql(&self.query, SqlDialect::of(&self.connection));
         let row_limit = self.row_limit.unwrap_or(crate::MAX_SOURCE_ROWS);
         match &self.connection {
             SqlConnection::Sqlite(db_path) => {
@@ -76,14 +76,20 @@ impl SqlSource {
     }
 }
 
-/// One open connection to either backend, abstracting over the differing
-/// rusqlite/postgres APIs enough for join-pushdown's shared operations:
-/// column-introspection and running a SELECT to completion. See
+/// One open connection to any backend, abstracting over the differing
+/// rusqlite/postgres/tiberius APIs enough for join-pushdown's shared
+/// operations: column-introspection and running a SELECT to completion. See
 /// `engine.rs::execute_sql_pushdown_join`. Phase 5 —
 /// [#354](https://github.com/daghovland/rdf-datalog/issues/354).
 pub enum SqlConn {
     Sqlite(Connection),
     Postgres(postgres::Client),
+    /// Holds only the environment-variable name, not an open connection:
+    /// each `discover_columns`/`run_query` call connects on its own bridge
+    /// thread (see the `mssql` module's doc comment for why `tiberius` work
+    /// runs on a thread this module spawns), re-reading the DSN each time.
+    /// See [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+    MsSql(String),
 }
 
 impl SqlConn {
@@ -91,7 +97,7 @@ impl SqlConn {
     /// sandbox-confines its relative path against `base_dir` first —
     /// pushdown bypasses `engine.rs::scan_rows`'s per-side confinement
     /// entirely, so this does it once here instead. `Postgres` has no path
-    /// to confine; it just connects.
+    /// to confine; it just connects. `MsSql` connects lazily, per query.
     pub fn open_for_join(
         connection: &SqlConnection,
         base_dir: &std::path::Path,
@@ -102,16 +108,15 @@ impl SqlConn {
                 Ok(SqlConn::Sqlite(open_readonly(&path)?))
             }
             SqlConnection::Postgres(var_name) => Ok(SqlConn::Postgres(connect_postgres(var_name)?)),
-            // `translate::choose_join_algorithm` never selects
-            // `JoinAlgorithm::SqlPushdown` for a `MsSql` source (dialect
-            // mismatch with this module's double-quote-identifier/`LIMIT
-            // 0` pushdown helpers — see that function's doc comment), so
-            // this is unreachable in practice. Follow-up to add real
-            // MS SQL Server pushdown support is tracked in
-            // [#850](https://github.com/daghovland/rdf-datalog/issues/850).
-            SqlConnection::MsSql(_) => Err(RmlError::UnsupportedSqlPushdown {
-                backend: "MsSql".to_string(),
-            }),
+            SqlConnection::MsSql(var_name) => Ok(SqlConn::MsSql(var_name.clone())),
+        }
+    }
+
+    /// The dialect this connection's query text must be written in.
+    pub fn dialect(&self) -> SqlDialect {
+        match self {
+            SqlConn::Sqlite(_) | SqlConn::Postgres(_) => SqlDialect::Ansi,
+            SqlConn::MsSql(_) => SqlDialect::TSql,
         }
     }
 
@@ -119,6 +124,10 @@ impl SqlConn {
         match self {
             SqlConn::Sqlite(conn) => discover_columns(conn, base_sql),
             SqlConn::Postgres(client) => discover_columns_postgres(client, base_sql),
+            SqlConn::MsSql(var_name) => mssql::discover_columns(
+                var_name.clone(),
+                column_discovery_sql(SqlDialect::TSql, base_sql),
+            ),
         }
     }
 
@@ -126,6 +135,9 @@ impl SqlConn {
         match self {
             SqlConn::Sqlite(conn) => run_query(conn, sql, row_limit),
             SqlConn::Postgres(client) => run_query_postgres(client, sql, row_limit),
+            SqlConn::MsSql(var_name) => {
+                mssql::MssqlRowIter::new(var_name.clone(), sql.to_string(), row_limit).collect()
+            }
         }
     }
 }
@@ -233,31 +245,75 @@ pub fn open_readonly(db_path: &std::path::Path) -> Result<Connection, RmlError> 
     })
 }
 
-/// The base `SELECT` text for a `SqlQuery`, without any pushdown wrapping.
+/// The base `SELECT` text for a `SqlQuery` in `dialect`, without any
+/// pushdown wrapping.
 /// `SqlQuery::Query` text is trimmed of trailing whitespace and a trailing
 /// `;` so it composes safely as a subquery (`FROM (<text>) AS c`) — a bare
 /// `SELECT ...;` would otherwise break that wrapping.
-pub fn base_query_sql(query: &SqlQuery) -> String {
+pub fn base_query_sql(query: &SqlQuery, dialect: SqlDialect) -> String {
     match query {
-        SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_identifier(name)),
+        SqlQuery::Table(name) => format!("SELECT * FROM {}", dialect.quote_table(name)),
         SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
     }
 }
 
-/// The base `SELECT` text for a `SqlQuery` against MS SQL Server —
-/// `base_query_sql`'s counterpart, using `quote_mssql_identifier`'s
-/// bracket-quoting for `SqlQuery::Table` rather than `base_query_sql`'s
-/// double-quote `quote_identifier` (SQL Server doesn't accept
-/// double-quoted identifiers under its default `QUOTED_IDENTIFIER`
-/// setting the way SQLite/Postgres do). `SqlQuery::Query` text is trimmed
-/// the same way `base_query_sql` trims it, for the same subquery-wrapping
-/// reason — not relevant yet since MsSql has no pushdown-join wrapping
-/// (see [#850](https://github.com/daghovland/rdf-datalog/issues/850)), but
-/// kept consistent in case that changes.
-fn mssql_base_query_sql(query: &SqlQuery) -> String {
-    match query {
-        SqlQuery::Table(name) => format!("SELECT * FROM {}", quote_mssql_identifier(name)),
-        SqlQuery::Query(query) => query.trim().trim_end_matches(';').trim().to_string(),
+/// The SQL dialect the generated query text (identifier quoting, column
+/// discovery, pushdown-join guards) targets. SQLite and PostgreSQL share the
+/// standard double-quote identifier syntax; MS SQL Server needs `[bracket]`
+/// quoting, `TOP 0` instead of `LIMIT 0`, and a different empty-string
+/// guard — see [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlDialect {
+    /// SQLite and PostgreSQL.
+    Ansi,
+    /// MS SQL Server.
+    TSql,
+}
+
+impl SqlDialect {
+    pub fn of(connection: &SqlConnection) -> Self {
+        match connection {
+            SqlConnection::Sqlite(_) | SqlConnection::Postgres(_) => SqlDialect::Ansi,
+            SqlConnection::MsSql(_) => SqlDialect::TSql,
+        }
+    }
+
+    /// Quote a table name: `quote_identifier` for `Ansi` (unchanged from
+    /// before #850, no schema splitting), `quote_mssql_identifier` for
+    /// `TSql` (schema-qualified `[dbo].[t]`).
+    fn quote_table(self, name: &str) -> String {
+        match self {
+            SqlDialect::Ansi => quote_identifier(name),
+            SqlDialect::TSql => quote_mssql_identifier(name),
+        }
+    }
+
+    /// Quote a single column name or alias (never split on `.`).
+    fn quote_column(self, name: &str) -> String {
+        match self {
+            SqlDialect::Ansi => quote_identifier(name),
+            SqlDialect::TSql => quote_mssql_column(name),
+        }
+    }
+
+    /// `true` when the (already quoted) column expression holds a non-empty
+    /// value. See `build_pushdown_query`'s doc comment for why `TSql` can't
+    /// use `<> ''`.
+    fn non_empty_guard(self, column_expr: &str) -> String {
+        match self {
+            SqlDialect::Ansi => format!("{column_expr} <> ''"),
+            SqlDialect::TSql => format!("DATALENGTH({column_expr}) > 0"),
+        }
+    }
+}
+
+/// A query returning `base_sql`'s columns but no rows, for column discovery
+/// (`SqlConn::discover_columns`). T-SQL has no `LIMIT` and requires every
+/// derived table to carry an alias, hence `TOP 0 ... AS t`.
+fn column_discovery_sql(dialect: SqlDialect, base_sql: &str) -> String {
+    match dialect {
+        SqlDialect::Ansi => format!("SELECT * FROM ({base_sql}) LIMIT 0"),
+        SqlDialect::TSql => format!("SELECT TOP 0 * FROM ({base_sql}) AS t"),
     }
 }
 
@@ -315,7 +371,7 @@ pub fn run_query(conn: &Connection, sql: &str, row_limit: usize) -> Result<Vec<R
 /// query's shape depends on the parent/child columns, which aren't known
 /// statically for `rml:tableName`/`rml:sqlQuery` sources.
 pub fn discover_columns(conn: &Connection, base_sql: &str) -> Result<Vec<String>, RmlError> {
-    let sql = format!("SELECT * FROM ({base_sql}) LIMIT 0");
+    let sql = column_discovery_sql(SqlDialect::Ansi, base_sql);
     let stmt = conn.prepare(&sql).map_err(|e| RmlError::Sql {
         context: sql.clone(),
         source: e,
@@ -342,7 +398,15 @@ pub fn discover_columns(conn: &Connection, base_sql: &str) -> Result<Vec<String>
 /// non-equivalent on empty-string join columns. `NULL` needs no separate
 /// guard: SQL's `NULL = NULL` is already `NULL` (never true), matching the
 /// hash join's "no key, no match" behaviour for missing columns.
+///
+/// For `SqlDialect::TSql` the guard is `DATALENGTH(col) > 0` instead:
+/// SQL Server implicitly converts `''` to the column's type, so
+/// `int_col <> ''` would mean `int_col <> 0` (silently dropping join key
+/// `0`, which the hash join keeps) and a `uniqueidentifier` column would
+/// fail to convert at all. `DATALENGTH` is `0` only for an empty string
+/// (or binary), and `NULL` for `NULL`.
 pub fn build_pushdown_query(
+    dialect: SqlDialect,
     child_base: &str,
     parent_base: &str,
     child_cols: &[String],
@@ -354,15 +418,15 @@ pub fn build_pushdown_query(
         .map(|c| {
             format!(
                 "c.{} AS {}",
-                quote_identifier(c),
-                quote_identifier(&format!("child_{c}"))
+                dialect.quote_column(c),
+                dialect.quote_column(&format!("child_{c}"))
             )
         })
         .chain(parent_cols.iter().map(|c| {
             format!(
                 "p.{} AS {}",
-                quote_identifier(c),
-                quote_identifier(&format!("parent_{c}"))
+                dialect.quote_column(c),
+                dialect.quote_column(&format!("parent_{c}"))
             )
         }))
         .collect();
@@ -370,9 +434,13 @@ pub fn build_pushdown_query(
     let on_clause: Vec<String> = conditions
         .iter()
         .map(|jc| {
-            let c_col = quote_identifier(&jc.left_column);
-            let p_col = quote_identifier(&jc.right_column);
-            format!("(c.{c_col} = p.{p_col} AND c.{c_col} <> '' AND p.{p_col} <> '')")
+            let c_col = format!("c.{}", dialect.quote_column(&jc.left_column));
+            let p_col = format!("p.{}", dialect.quote_column(&jc.right_column));
+            format!(
+                "({c_col} = {p_col} AND {} AND {})",
+                dialect.non_empty_guard(&c_col),
+                dialect.non_empty_guard(&p_col)
+            )
         })
         .collect();
 
@@ -421,13 +489,22 @@ fn quote_identifier(name: &str) -> String {
 /// bracket-escaping convention.
 fn quote_mssql_identifier(name: &str) -> String {
     match name.split_once('.') {
-        Some((schema, rest)) => format!(
-            "[{}].[{}]",
-            schema.replace(']', "]]"),
-            rest.replace(']', "]]")
-        ),
-        None => format!("[{}]", name.replace(']', "]]")),
+        Some((schema, rest)) => {
+            format!(
+                "{}.{}",
+                quote_mssql_column(schema),
+                quote_mssql_column(rest)
+            )
+        }
+        None => quote_mssql_column(name),
     }
+}
+
+/// Bracket-quote a single MS SQL Server column name or alias, doubling any
+/// embedded `]`. Unlike `quote_mssql_identifier` it never splits on `.`: a
+/// column named `a.b` is one identifier, `[a.b]`.
+fn quote_mssql_column(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
 }
 
 /// `tiberius`-backed MS SQL Server connectivity, bridged into this crate's
@@ -473,7 +550,7 @@ mod mssql {
 
     use futures_util::StreamExt;
     use tokio::net::TcpStream;
-    use tokio_util::compat::TokioAsyncWriteCompatExt;
+    use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
     use super::RawRow;
     use crate::RmlError;
@@ -565,12 +642,50 @@ mod mssql {
         }
     }
 
-    async fn stream_query(
+    /// Run `discovery_sql` (a `TOP 0` query from `column_discovery_sql`) and
+    /// return its result-set column names. A `TOP 0` query yields no rows,
+    /// so the names come from the column metadata `tiberius` receives before
+    /// any rows (`QueryStream::columns`). Runs on its own thread for the
+    /// same nested-runtime reason `MssqlRowIter` does (see the module doc
+    /// comment). See [#850](https://github.com/daghovland/rdf-datalog/issues/850).
+    pub(super) fn discover_columns(
+        var_name: String,
+        discovery_sql: String,
+    ) -> Result<Vec<String>, RmlError> {
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async {
+                let (mut client, context) = connect(&var_name).await?;
+                let mut stream =
+                    client
+                        .query(&discovery_sql, &[])
+                        .await
+                        .map_err(|e| RmlError::MsSql {
+                            context: context.clone(),
+                            source: e,
+                        })?;
+                let columns = stream.columns().await.map_err(|e| RmlError::MsSql {
+                    context: context.clone(),
+                    source: e,
+                })?;
+                Ok(columns
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|c| c.name().to_string())
+                    .collect())
+            })
+        })
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
+    /// Connect to the server named by `var_name`'s connection string,
+    /// returning the client and the `${VAR}` context string used in errors.
+    async fn connect(
         var_name: &str,
-        sql: &str,
-        row_limit: usize,
-        tx: &SyncSender<Message>,
-    ) -> Result<(), RmlError> {
+    ) -> Result<(tiberius::Client<Compat<TcpStream>>, String), RmlError> {
         // Re-read the env var at connection time, never storing the
         // resolved connection string anywhere — same convention as
         // `connect_postgres` above and `ast::SqlConnection::MsSql`'s doc
@@ -600,13 +715,22 @@ mod mssql {
             .map_err(RmlError::from)?;
         tcp.set_nodelay(true).map_err(RmlError::from)?;
 
-        let mut client = tiberius::Client::connect(config, tcp.compat_write())
+        let client = tiberius::Client::connect(config, tcp.compat_write())
             .await
             .map_err(|e| RmlError::MsSql {
                 context: context.clone(),
                 source: e,
             })?;
+        Ok((client, context))
+    }
 
+    async fn stream_query(
+        var_name: &str,
+        sql: &str,
+        row_limit: usize,
+        tx: &SyncSender<Message>,
+    ) -> Result<(), RmlError> {
+        let (mut client, context) = connect(var_name).await?;
         let stream = client.query(sql, &[]).await.map_err(|e| RmlError::MsSql {
             context: context.clone(),
             source: e,
@@ -701,17 +825,18 @@ mod mssql {
             // Legacy DATETIME/SMALLDATETIME and the newer DATE/TIME/
             // DATETIME2 types have no mapping fixture exercising them yet
             // -- logged and skipped rather than guessing a lexical form,
-            // same "no silent guess" policy as DATETIMEOFFSET above. Follow-up
-            // tracked alongside #850 if a concrete need for these shows up.
+            // same "no silent guess" policy as DATETIMEOFFSET above. Lexical
+            // forms (and join-tier agreement on these columns) are tracked
+            // in [#875](https://github.com/daghovland/rdf-datalog/issues/875).
             ColumnData::DateTime(_) | ColumnData::SmallDateTime(_) => {
                 log::warn!(
-                    "MS SQL source: DATETIME/SMALLDATETIME column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: DATETIME/SMALLDATETIME column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
             ColumnData::Date(_) | ColumnData::Time(_) | ColumnData::DateTime2(_) => {
                 log::warn!(
-                    "MS SQL source: DATE/TIME/DATETIME2 column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: DATE/TIME/DATETIME2 column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
@@ -723,7 +848,7 @@ mod mssql {
             }
             ColumnData::Xml(_) => {
                 log::warn!(
-                    "MS SQL source: XML column value skipped (lexical form not yet implemented, see #845)"
+                    "MS SQL source: XML column value skipped (lexical form not yet implemented, see #875)"
                 );
                 None
             }
@@ -858,6 +983,7 @@ mod tests {
     #[test]
     fn build_pushdown_query_prefixes_and_aliases_every_column() {
         let sql = build_pushdown_query(
+            SqlDialect::Ansi,
             "SELECT * FROM \"student\"",
             "SELECT * FROM \"sport\"",
             &["id".to_string(), "sport_id".to_string()],
@@ -879,6 +1005,7 @@ mod tests {
     #[test]
     fn build_pushdown_query_ands_multiple_conditions() {
         let sql = build_pushdown_query(
+            SqlDialect::Ansi,
             "SELECT * FROM \"a\"",
             "SELECT * FROM \"b\"",
             &["x".to_string()],
@@ -918,5 +1045,132 @@ mod tests {
     fn quote_mssql_identifier_doubles_embedded_closing_brackets() {
         assert_eq!(quote_mssql_identifier("a]b"), "[a]]b]");
         assert_eq!(quote_mssql_identifier("dbo.a]b"), "[dbo].[a]]b]");
+    }
+
+    // ── T-SQL dialect (MS SQL Server pushdown, #850) ──
+
+    #[test]
+    fn dialect_of_connection() {
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::Sqlite("x.sqlite".into())),
+            SqlDialect::Ansi
+        );
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::Postgres("PG".to_string())),
+            SqlDialect::Ansi
+        );
+        assert_eq!(
+            SqlDialect::of(&SqlConnection::MsSql("MSSQL".to_string())),
+            SqlDialect::TSql
+        );
+    }
+
+    #[test]
+    fn quote_mssql_column_doubles_embedded_closing_brackets() {
+        assert_eq!(quote_mssql_column("a]b"), "[a]]b]");
+    }
+
+    #[test]
+    fn quote_mssql_column_does_not_split_on_dots() {
+        // Unlike table names, a column (or `child_`/`parent_` alias) is a
+        // single identifier: `a.b` must stay one bracket-quoted name.
+        assert_eq!(quote_mssql_column("a.b"), "[a.b]");
+    }
+
+    #[test]
+    fn base_query_sql_tsql_table_is_bracket_quoted_and_schema_split() {
+        assert_eq!(
+            base_query_sql(
+                &SqlQuery::Table("dbo.Student".to_string()),
+                SqlDialect::TSql
+            ),
+            "SELECT * FROM [dbo].[Student]"
+        );
+    }
+
+    #[test]
+    fn base_query_sql_ansi_table_is_double_quoted() {
+        assert_eq!(
+            base_query_sql(&SqlQuery::Table("student".to_string()), SqlDialect::Ansi),
+            "SELECT * FROM \"student\""
+        );
+    }
+
+    #[test]
+    fn base_query_sql_trims_trailing_semicolon_in_both_dialects() {
+        for dialect in [SqlDialect::Ansi, SqlDialect::TSql] {
+            assert_eq!(
+                base_query_sql(&SqlQuery::Query("SELECT 1 ; ".to_string()), dialect),
+                "SELECT 1"
+            );
+        }
+    }
+
+    #[test]
+    fn column_discovery_sql_ansi_uses_limit_0() {
+        assert_eq!(
+            column_discovery_sql(SqlDialect::Ansi, "SELECT * FROM \"t\""),
+            "SELECT * FROM (SELECT * FROM \"t\") LIMIT 0"
+        );
+    }
+
+    #[test]
+    fn column_discovery_sql_tsql_uses_top_0_and_names_the_derived_table() {
+        // T-SQL has no `LIMIT`, and requires every derived table to be aliased.
+        assert_eq!(
+            column_discovery_sql(SqlDialect::TSql, "SELECT * FROM [t]"),
+            "SELECT TOP 0 * FROM (SELECT * FROM [t]) AS t"
+        );
+    }
+
+    #[test]
+    fn build_pushdown_query_tsql_brackets_prefixes_and_aliases_every_column() {
+        let sql = build_pushdown_query(
+            SqlDialect::TSql,
+            "SELECT * FROM [student]",
+            "SELECT * FROM [sport]",
+            &["id".to_string(), "sport_id".to_string()],
+            &["id".to_string(), "na]me".to_string()],
+            &[JoinCondition {
+                left_column: "sport_id".to_string(),
+                right_column: "id".to_string(),
+            }],
+        );
+        // The empty-string guard is `DATALENGTH(..) > 0`, not `<> ''`: T-SQL
+        // implicitly converts `''` to the column's type, so `int_col <> ''`
+        // would mean `int_col <> 0` (silently dropping key 0) and a
+        // `uniqueidentifier` key would fail to convert.
+        assert_eq!(
+            sql,
+            "SELECT c.[id] AS [child_id], c.[sport_id] AS [child_sport_id], \
+             p.[id] AS [parent_id], p.[na]]me] AS [parent_na]]me] \
+             FROM (SELECT * FROM [student]) AS c JOIN (SELECT * FROM [sport]) AS p \
+             ON (c.[sport_id] = p.[id] AND DATALENGTH(c.[sport_id]) > 0 AND DATALENGTH(p.[id]) > 0)"
+        );
+    }
+
+    #[test]
+    fn build_pushdown_query_tsql_ands_multiple_conditions() {
+        let sql = build_pushdown_query(
+            SqlDialect::TSql,
+            "SELECT * FROM [a]",
+            "SELECT * FROM [b]",
+            &["x".to_string()],
+            &["y".to_string()],
+            &[
+                JoinCondition {
+                    left_column: "x".to_string(),
+                    right_column: "y".to_string(),
+                },
+                JoinCondition {
+                    left_column: "z".to_string(),
+                    right_column: "w".to_string(),
+                },
+            ],
+        );
+        assert!(sql.ends_with(
+            "ON (c.[x] = p.[y] AND DATALENGTH(c.[x]) > 0 AND DATALENGTH(p.[y]) > 0) \
+             AND (c.[z] = p.[w] AND DATALENGTH(c.[z]) > 0 AND DATALENGTH(p.[w]) > 0)"
+        ));
     }
 }
