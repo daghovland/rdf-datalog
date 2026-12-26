@@ -114,7 +114,7 @@ pub(crate) fn extensional_graph_quads(
 
 /// Apply `net_deletes` then `net_inserts` to `store` via `reasoner`.
 ///
-/// `net_deletes` must be base facts (see [`is_deletable`]); callers may
+/// `net_deletes` must be base facts (see `is_deletable` in this module); callers may
 /// already have removed them from `store`. Quads in `net_deletes` that are
 /// present but only derived are dropped here as a guard, since rolling back
 /// a delete re-adds the quad as a base fact.
