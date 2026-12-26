@@ -1,0 +1,19 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also CLAUDE.md step 2b and
+# backlog/ontology/MODELING_NOTES.md.
+# Decided by Dag in chat on 2026-12-26, while reviewing PR #878; the
+# existing copies and the plan to remove them are in #893.
+
+decision:12 a bl:Decision ;
+    bl:decisionNumber 12 ;
+    bl:decisionText "Production code never clones a Datastore or its quad tables. Rollback uses an undo journal of the base facts a request changed, and reads that must see pending changes use an overlay view over the live store." ;
+    bl:decisionRationale "A clone copies every quad, index and interned string, so it doubles memory while it lives, and one request can push a large store out of memory. A journal costs the size of the change. Tests and benchmarks may still clone." ;
+    bl:decidedAt "2026-12-26T09:00:00Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    bl:decisionRelatesTo ghissues:893, ghissues:877, ghissues:888 .
