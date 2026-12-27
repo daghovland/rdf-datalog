@@ -245,8 +245,8 @@ async fn run_update(update_str: &str, state: &AppState, headers: &HeaderMap) -> 
                 .into_response();
         }
     }
-    let (prepared, log_entries) = match prepare_update(&state.dataset_name, &store, ops) {
-        Ok(pair) => pair,
+    let prepared = match prepare_update(ops) {
+        Ok(prepared) => prepared,
         Err(e) => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -333,7 +333,7 @@ async fn run_update(update_str: &str, state: &AppState, headers: &HeaderMap) -> 
     // lost. See https://github.com/daghovland/rdf-datalog/issues/877
     if let Some(ref changelog) = state.changelog {
         let mut cl = changelog.lock().await;
-        if let Err(e) = cl.append_batch(&log_entries) {
+        if let Err(e) = cl.append_batch(&applied.log_entries(&state.dataset_name, &store)) {
             drop(cl);
             let rollback = roll_back_update(applied, &mut store, &state.reasoner).await;
             let detail = match rollback {
@@ -504,8 +504,8 @@ async fn run_transactional_update(update_str: &str, tx_id: &str, state: &AppStat
     // Resource interning does not increment the generation counter.
     let mut store = state.store.write().await;
 
-    let (prepared, _log_entries) = match prepare_update(&state.dataset_name, &store, ops) {
-        Ok(pair) => pair,
+    let prepared = match prepare_update(ops) {
+        Ok(prepared) => prepared,
         Err(e) => {
             return (
                 StatusCode::BAD_REQUEST,

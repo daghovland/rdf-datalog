@@ -13,7 +13,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! Spec: <https://www.w3.org/TR/sparql11-update/>
 
-use crate::persistence::{LogEntry, to_repr};
+use crate::persistence::{LogEntry, clear_graph_entry, delete_quad_entry, insert_quad_entry};
 use crate::reasoner_delta::{
     DeltaError, apply_reasoner_delta, extensional_graph_quads, is_deletable,
 };
@@ -97,8 +97,6 @@ pub enum UpdateOp {
         silent: bool,
     },
     /// `INSERT { template } WHERE { pattern }`.
-    ///
-    /// Not yet logged for persistence.
     InsertWhere {
         template: String,
         pattern: String,
@@ -106,8 +104,6 @@ pub enum UpdateOp {
         prefixes: HashMap<String, String>,
     },
     /// `DELETE { template } WHERE { pattern }`.
-    ///
-    /// Not yet logged for persistence.
     DeleteWhere {
         template: String,
         pattern: String,
@@ -115,8 +111,6 @@ pub enum UpdateOp {
         prefixes: HashMap<String, String>,
     },
     /// `DELETE { delete_template } INSERT { insert_template } WHERE { pattern }`.
-    ///
-    /// Not yet logged for persistence.
     DeleteInsertWhere {
         delete_template: String,
         insert_template: String,
@@ -683,8 +677,7 @@ pub enum PreparedOp {
     /// Unlike the other variants, the WHERE clause is evaluated lazily in
     /// `apply_prepared_update` rather than at `prepare_update` time, because
     /// solutions depend on the state of the store *after* any preceding ops
-    /// in the same request have already been applied. These updates are not
-    /// yet written to the changelog.
+    /// in the same request have already been applied.
     PatternUpdate {
         delete_template: Option<String>,
         insert_template: Option<String>,
@@ -724,65 +717,147 @@ impl PreparedOp {
                 | PreparedOp::DropGraph(_)
         )
     }
+    /// The graphs of `store` that this `CLEAR`/`DROP` op clears now; empty
+    /// for any other op, and for a named graph that does not exist.
+    fn graphs_to_clear(&self, store: &Datastore) -> Vec<GraphElementId> {
+        let all_graphs = || store.named_graphs.triple_id_index.keys().copied();
+        match self {
+            PreparedOp::ClearDefault | PreparedOp::DropDefault => vec![DEFAULT_GRAPH_ELEMENT_ID],
+            PreparedOp::ClearAll | PreparedOp::DropAll => all_graphs().collect(),
+            PreparedOp::ClearNamed | PreparedOp::DropNamed => all_graphs()
+                .filter(|&id| id != DEFAULT_GRAPH_ELEMENT_ID)
+                .collect(),
+            PreparedOp::ClearGraph(iri) | PreparedOp::DropGraph(iri) => {
+                store.lookup_named_graph_id(iri).into_iter().collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// One change [`apply_prepared_update_with_options`] made to the base facts
+/// of the live store. An [`AppliedUpdate`] keeps them in apply order.
+#[derive(Debug)]
+enum AppliedStep {
+    /// One flush of the buffered delta: `deletes` were base facts and were
+    /// removed, `inserts` were not base facts and were added. The two are
+    /// disjoint, so their relative order does not matter.
+    Delta {
+        inserts: Vec<ingress::Quad>,
+        deletes: Vec<ingress::Quad>,
+    },
+    /// An eager `CLEAR`/`DROP` removed every base fact in these graphs,
+    /// enumerated when it ran.
+    Clear(Vec<GraphElementId>),
 }
 
 /// An update that [`apply_prepared_update_with_options`] applied to the
-/// live store, kept so the caller can still undo it as a whole.
+/// live store, kept so the caller can still undo it as a whole, or log it.
 ///
 /// Callers undo it with [`Self::roll_back`] when a check that runs after
 /// the apply fails: the `owl:Nothing` constraint check, or writing the
 /// request's changelog entries. The changelog is written only after the
 /// update has been applied and checked, so a rejected request never
 /// reaches it. See [#877](https://github.com/daghovland/rdf-datalog/issues/877).
+///
+/// The entries written are [`Self::log_entries`]: the changes the apply
+/// made to the base facts, in the order it made them. See
+/// [#884](https://github.com/daghovland/rdf-datalog/issues/884).
 pub struct AppliedUpdate {
-    /// Base quads this request added that were not already base quads.
-    pub net_inserts: Vec<ingress::Quad>,
-    /// Quads this request deleted (not counting `CLEAR`/`DROP`).
-    pub net_deletes: Vec<ingress::Quad>,
+    /// The changes to base facts, in apply order.
+    steps: Vec<AppliedStep>,
     /// Store state before the request, kept only for requests with an
-    /// eager `CLEAR`/`DROP`, whose effect `net_inserts`/`net_deletes` do not
-    /// record.
+    /// eager `CLEAR`/`DROP`, whose effect `steps` record by graph, not by
+    /// quad.
     snapshot: Option<Datastore>,
 }
 
 impl fmt::Debug for AppliedUpdate {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AppliedUpdate")
-            .field("net_inserts", &self.net_inserts)
-            .field("net_deletes", &self.net_deletes)
+            .field("steps", &self.steps)
             .field("has_snapshot", &self.snapshot.is_some())
             .finish()
     }
 }
 
 impl AppliedUpdate {
+    /// Changelog entries that replay this update's changes to the base
+    /// facts, in apply order: for each flush its deletes and inserts, for
+    /// each `CLEAR`/`DROP` one `ClearGraph` per graph it cleared.
+    ///
+    /// Replaying them on the base facts the store had before the request
+    /// gives exactly its base facts after. Replay works on base facts only,
+    /// so `ClearGraph` matches the live `CLEAR`, which removes base facts
+    /// only ([#888](https://github.com/daghovland/rdf-datalog/issues/888)).
+    /// Derived quads are never in the entries.
+    ///
+    /// `store` must be the store the update was applied to; interning never
+    /// removes resources, so every id stays resolvable.
+    pub fn log_entries(&self, dataset: &str, store: &Datastore) -> Vec<LogEntry> {
+        let mut entries = Vec::new();
+        for step in &self.steps {
+            match step {
+                AppliedStep::Delta { inserts, deletes } => {
+                    entries.extend(
+                        deletes
+                            .iter()
+                            .map(|&q| delete_quad_entry(dataset, store, q)),
+                    );
+                    entries.extend(
+                        inserts
+                            .iter()
+                            .map(|&q| insert_quad_entry(dataset, store, q)),
+                    );
+                }
+                AppliedStep::Clear(graph_ids) => entries.extend(
+                    graph_ids
+                        .iter()
+                        .filter_map(|&g| clear_graph_entry(dataset, store, g)),
+                ),
+            }
+        }
+        entries
+    }
+
     /// Undo the whole request: restore the pre-request snapshot if there
-    /// is one, otherwise apply the inverse net delta (through `reasoner`,
-    /// if present, so derived facts follow).
+    /// is one, otherwise apply the inverse of each flush, last first
+    /// (through `reasoner`, if present, so derived facts follow).
     ///
     /// The pre-request state was consistent, so a contradiction while
     /// undoing indicates a bug; it is returned as [`UpdateError::Other`].
     pub fn roll_back(
         self,
         store: &mut Datastore,
-        reasoner: Option<&mut IncrementalReasoner>,
+        mut reasoner: Option<&mut IncrementalReasoner>,
     ) -> Result<(), UpdateError> {
         if let Some(snapshot) = self.snapshot {
             return restore_snapshot(store, snapshot, reasoner);
         }
-        match reasoner {
-            Some(r) => apply_reasoner_delta(r, store, &self.net_inserts, &self.net_deletes)
-                .map_err(|e| UpdateError::Other(e.to_string())),
-            None => {
-                for &q in &self.net_inserts {
-                    store.remove_quad(q);
+        for step in self.steps.into_iter().rev() {
+            let (inserts, deletes) = match step {
+                AppliedStep::Delta { inserts, deletes } => (inserts, deletes),
+                // A request with a CLEAR/DROP always has a snapshot.
+                AppliedStep::Clear(_) => {
+                    return Err(UpdateError::Other(
+                        "cannot undo a CLEAR/DROP without a pre-request snapshot".to_string(),
+                    ));
                 }
-                for &q in &self.net_deletes {
-                    store.add_quad(q);
+            };
+            match reasoner.as_deref_mut() {
+                Some(r) => apply_reasoner_delta(r, store, &inserts, &deletes)
+                    .map_err(|e| UpdateError::Other(e.to_string()))?,
+                None => {
+                    for &q in &inserts {
+                        store.remove_quad(q);
+                    }
+                    for &q in &deletes {
+                        store.add_quad(q);
+                    }
                 }
-                Ok(())
             }
         }
+        Ok(())
     }
 }
 
@@ -807,204 +882,78 @@ fn restore_snapshot(
     Ok(())
 }
 
-/// Parse `ops`, build WAL entries, and return prepared ops ready for apply.
+/// Parse the Turtle content of `ops` and return prepared ops ready for
+/// [`apply_prepared_update`].
 ///
-/// This is the first half of the update path.  Call it while holding the store
-/// read lock so that ClearNamed/ClearAll entries enumerate the correct graphs.
-/// Then write the returned `LogEntry` values to the changelog, and finally call
-/// `apply_prepared_update` to mutate the in-memory store.
-pub fn prepare_update(
-    dataset: &str,
-    store: &Datastore,
-    ops: Vec<UpdateOp>,
-) -> Result<(Vec<PreparedOp>, Vec<LogEntry>), String> {
-    let mut prepared = Vec::with_capacity(ops.len());
-    let mut entries = Vec::new();
-
-    for op in ops {
-        match op {
-            UpdateOp::InsertData { content, prefixes } => {
-                let tmp = parse_turtle_content(&content, &prefixes)?;
-                let graph_ids: Vec<GraphElementId> =
-                    tmp.named_graphs.triple_id_index.keys().copied().collect();
-                for gid in graph_ids {
-                    let graph = tmp_graph_iri(&tmp, gid);
-                    for q in tmp.named_graphs.get_graph(gid).collect::<Vec<_>>() {
-                        entries.push(LogEntry::InsertQuad {
-                            dataset: dataset.to_owned(),
-                            graph: graph.clone(),
-                            s: to_repr(tmp.resources.get_graph_element(q.subject)),
-                            p: to_repr(tmp.resources.get_graph_element(q.predicate)),
-                            o: to_repr(tmp.resources.get_graph_element(q.obj)),
-                        });
-                    }
+/// Builds no changelog entries: those come from what the apply actually
+/// changed, via [`AppliedUpdate::log_entries`], because `INSERT/DELETE ...
+/// WHERE`, `LOAD` and `CLEAR NAMED`/`ALL` only know their quads or graphs
+/// at apply time. See [#884](https://github.com/daghovland/rdf-datalog/issues/884).
+pub fn prepare_update(ops: Vec<UpdateOp>) -> Result<Vec<PreparedOp>, String> {
+    ops.into_iter()
+        .map(|op| {
+            Ok(match op {
+                UpdateOp::InsertData { content, prefixes } => {
+                    PreparedOp::InsertData(parse_turtle_content(&content, &prefixes)?)
                 }
-                prepared.push(PreparedOp::InsertData(tmp));
-            }
-            UpdateOp::DeleteData { content, prefixes } => {
-                let tmp = parse_turtle_content(&content, &prefixes)?;
-                let graph_ids: Vec<GraphElementId> =
-                    tmp.named_graphs.triple_id_index.keys().copied().collect();
-                for gid in graph_ids {
-                    let graph = tmp_graph_iri(&tmp, gid);
-                    for q in tmp.named_graphs.get_graph(gid).collect::<Vec<_>>() {
-                        entries.push(LogEntry::DeleteQuad {
-                            dataset: dataset.to_owned(),
-                            graph: graph.clone(),
-                            s: to_repr(tmp.resources.get_graph_element(q.subject)),
-                            p: to_repr(tmp.resources.get_graph_element(q.predicate)),
-                            o: to_repr(tmp.resources.get_graph_element(q.obj)),
-                        });
-                    }
+                UpdateOp::DeleteData { content, prefixes } => {
+                    PreparedOp::DeleteData(parse_turtle_content(&content, &prefixes)?)
                 }
-                prepared.push(PreparedOp::DeleteData(tmp));
-            }
-            UpdateOp::ClearDefault => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: None,
-                });
-                prepared.push(PreparedOp::ClearDefault);
-            }
-            UpdateOp::DropDefault => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: None,
-                });
-                prepared.push(PreparedOp::DropDefault);
-            }
-            UpdateOp::ClearGraph(ref iri) => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: Some(iri.clone()),
-                });
-                prepared.push(PreparedOp::ClearGraph(iri.clone()));
-            }
-            UpdateOp::DropGraph(ref iri) => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: Some(iri.clone()),
-                });
-                prepared.push(PreparedOp::DropGraph(iri.clone()));
-            }
-            UpdateOp::ClearNamed => {
-                collect_named_graph_entries(dataset, store, &mut entries);
-                prepared.push(PreparedOp::ClearNamed);
-            }
-            UpdateOp::DropNamed => {
-                collect_named_graph_entries(dataset, store, &mut entries);
-                prepared.push(PreparedOp::DropNamed);
-            }
-            UpdateOp::ClearAll => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: None,
-                });
-                collect_named_graph_entries(dataset, store, &mut entries);
-                prepared.push(PreparedOp::ClearAll);
-            }
-            UpdateOp::DropAll => {
-                entries.push(LogEntry::ClearGraph {
-                    dataset: dataset.to_owned(),
-                    graph: None,
-                });
-                collect_named_graph_entries(dataset, store, &mut entries);
-                prepared.push(PreparedOp::DropAll);
-            }
-            UpdateOp::CreateGraph(iri) => {
-                prepared.push(PreparedOp::CreateGraph(iri));
-                // No quads added; nothing to log.
-            }
-            UpdateOp::LoadGraph {
-                source,
-                into,
-                silent,
-            } => {
-                // Defer network-policy enforcement to apply_prepared_update so the
-                // policy is evaluated at execution time rather than parse time.
-                prepared.push(PreparedOp::LoadGraph {
+                UpdateOp::ClearDefault => PreparedOp::ClearDefault,
+                UpdateOp::DropDefault => PreparedOp::DropDefault,
+                UpdateOp::ClearGraph(iri) => PreparedOp::ClearGraph(iri),
+                UpdateOp::DropGraph(iri) => PreparedOp::DropGraph(iri),
+                UpdateOp::ClearNamed => PreparedOp::ClearNamed,
+                UpdateOp::DropNamed => PreparedOp::DropNamed,
+                UpdateOp::ClearAll => PreparedOp::ClearAll,
+                UpdateOp::DropAll => PreparedOp::DropAll,
+                UpdateOp::CreateGraph(iri) => PreparedOp::CreateGraph(iri),
+                // Network-policy enforcement is deferred to
+                // apply_prepared_update, so the policy is evaluated at
+                // execution time rather than parse time.
+                UpdateOp::LoadGraph {
                     source,
                     into,
                     silent,
-                });
-            }
-            UpdateOp::InsertWhere {
-                template,
-                pattern,
-                prefixes,
-            } => {
-                // Not yet logged for persistence.
-                prepared.push(PreparedOp::PatternUpdate {
+                } => PreparedOp::LoadGraph {
+                    source,
+                    into,
+                    silent,
+                },
+                UpdateOp::InsertWhere {
+                    template,
+                    pattern,
+                    prefixes,
+                } => PreparedOp::PatternUpdate {
                     delete_template: None,
                     insert_template: Some(template),
                     pattern,
                     prefixes,
-                });
-            }
-            UpdateOp::DeleteWhere {
-                template,
-                pattern,
-                prefixes,
-            } => {
-                // Not yet logged for persistence.
-                prepared.push(PreparedOp::PatternUpdate {
+                },
+                UpdateOp::DeleteWhere {
+                    template,
+                    pattern,
+                    prefixes,
+                } => PreparedOp::PatternUpdate {
                     delete_template: Some(template),
                     insert_template: None,
                     pattern,
                     prefixes,
-                });
-            }
-            UpdateOp::DeleteInsertWhere {
-                delete_template,
-                insert_template,
-                pattern,
-                prefixes,
-            } => {
-                // Not yet logged for persistence.
-                prepared.push(PreparedOp::PatternUpdate {
+                },
+                UpdateOp::DeleteInsertWhere {
+                    delete_template,
+                    insert_template,
+                    pattern,
+                    prefixes,
+                } => PreparedOp::PatternUpdate {
                     delete_template: Some(delete_template),
                     insert_template: Some(insert_template),
                     pattern,
                     prefixes,
-                });
-            }
-        }
-    }
-
-    Ok((prepared, entries))
-}
-
-/// The `graph` value to log for `LogEntry::InsertQuad`/`DeleteQuad` when a
-/// quad came from graph id `gid` in a temporary (`tmp`) datastore parsed
-/// from `INSERT DATA`/`DELETE DATA` content: `None` for the default graph,
-/// `Some(iri)` for a named graph (e.g. from a `GRAPH <iri> { ... }` block,
-/// see [#404](https://github.com/daghovland/rdf-datalog/issues/404)).
-fn tmp_graph_iri(tmp: &Datastore, gid: GraphElementId) -> Option<String> {
-    if gid == DEFAULT_GRAPH_ELEMENT_ID {
-        None
-    } else {
-        tmp.resources
-            .get_named_resource(gid)
-            .map(|iri| iri.0.clone())
-    }
-}
-
-fn collect_named_graph_entries(dataset: &str, store: &Datastore, entries: &mut Vec<LogEntry>) {
-    let ids: Vec<_> = store
-        .named_graphs
-        .triple_id_index
-        .keys()
-        .copied()
-        .filter(|&id| id != DEFAULT_GRAPH_ELEMENT_ID)
-        .collect();
-    for id in ids {
-        if let Some(iri_ref) = store.resources.get_named_resource(id) {
-            entries.push(LogEntry::ClearGraph {
-                dataset: dataset.to_owned(),
-                graph: Some(iri_ref.0.clone()),
-            });
-        }
-    }
+                },
+            })
+        })
+        .collect()
 }
 
 /// Resolve a graph id from a temporary (`tmp`) datastore into the
@@ -1184,9 +1133,9 @@ fn clear_graphs_through_reasoner(
 /// semantics (a quad both inserted and deleted since the last flush is a
 /// net no-op), then clear both buffers. Deletions are applied before
 /// insertions so the reasoner's re-derivation step in `apply_deletions`
-/// sees the correct base state. Returns the `(net_inserts, net_deletes)`
-/// actually applied by this flush, which [`apply_prepared_update_with_options`]
-/// accumulates across all flushes in a request for its own return value.
+/// sees the correct base state. Records the net inserts and deletes this
+/// flush actually applied as an [`AppliedStep::Delta`] in `steps`, unless
+/// both are empty.
 ///
 /// Called both immediately before each eager `CLEAR`/`DROP` op (so it sees
 /// every buffered op that textually precedes it already applied — see
@@ -1197,7 +1146,8 @@ fn flush_pending_delta(
     reasoner: Option<&mut IncrementalReasoner>,
     pending_inserts: &mut Vec<ingress::Quad>,
     pending_deletes: &mut Vec<ingress::Quad>,
-) -> Result<(Vec<ingress::Quad>, Vec<ingress::Quad>), UpdateError> {
+    steps: &mut Vec<AppliedStep>,
+) -> Result<(), UpdateError> {
     let delete_set: HashSet<ingress::Quad> = pending_deletes.iter().copied().collect();
 
     // Only delete base facts that exist in the live store: deleting a quad
@@ -1232,7 +1182,13 @@ fn flush_pending_delta(
 
     pending_inserts.clear();
     pending_deletes.clear();
-    Ok((net_inserts, net_deletes))
+    if !net_inserts.is_empty() || !net_deletes.is_empty() {
+        steps.push(AppliedStep::Delta {
+            inserts: net_inserts,
+            deletes: net_deletes,
+        });
+    }
+    Ok(())
 }
 
 /// Returns the [`AppliedUpdate`], which callers such as [`crate::query`]
@@ -1276,11 +1232,7 @@ pub fn apply_prepared_update_with_options(
 ) -> Result<AppliedUpdate, UpdateError> {
     let snapshot = ops.iter().any(PreparedOp::is_eager).then(|| store.clone());
     match apply_ops(store, ops, reasoner.as_deref_mut(), network, allow_loopback) {
-        Ok((net_inserts, net_deletes)) => Ok(AppliedUpdate {
-            net_inserts,
-            net_deletes,
-            snapshot,
-        }),
+        Ok(steps) => Ok(AppliedUpdate { steps, snapshot }),
         Err(e) => {
             if let Some(snapshot) = snapshot {
                 restore_snapshot(store, snapshot, reasoner).map_err(|restore_err| {
@@ -1293,15 +1245,15 @@ pub fn apply_prepared_update_with_options(
 }
 
 /// The op loop of [`apply_prepared_update_with_options`], without its
-/// whole-request rollback. Returns the accumulated `(net_inserts,
-/// net_deletes)` of every flush.
+/// whole-request rollback. Returns the changes made to base facts, in apply
+/// order.
 fn apply_ops(
     store: &mut Datastore,
     ops: Vec<PreparedOp>,
     mut reasoner: Option<&mut IncrementalReasoner>,
     network: NetworkPolicy,
     allow_loopback: bool,
-) -> Result<(Vec<ingress::Quad>, Vec<ingress::Quad>), UpdateError> {
+) -> Result<Vec<AppliedStep>, UpdateError> {
     // Pending delta: buffered across all INSERT DATA / DELETE DATA /
     // PatternUpdate ops.  Nothing touches the live store for these
     // operations until all ops succeed, ensuring that a later failure
@@ -1309,14 +1261,11 @@ fn apply_ops(
     let mut pending_inserts: Vec<ingress::Quad> = Vec::new();
     let mut pending_deletes: Vec<ingress::Quad> = Vec::new();
 
-    // Accumulated across every flush in this request (see
-    // `flush_pending_delta`'s doc comment) -- this is the function's own
-    // return value, used by callers such as `crate::query` to roll back a
-    // transaction. A request with no `CLEAR`/`DROP` flushes exactly once,
-    // at the end, so these just become that single flush's result, as
-    // before this scheme was introduced.
-    let mut total_net_inserts: Vec<ingress::Quad> = Vec::new();
-    let mut total_net_deletes: Vec<ingress::Quad> = Vec::new();
+    // Every flush and CLEAR/DROP in this request, in order: the function's
+    // own return value, which callers log to the changelog (#884) and use
+    // to roll the request back. A request with no `CLEAR`/`DROP` flushes
+    // exactly once, at the end.
+    let mut steps: Vec<AppliedStep> = Vec::new();
 
     for op in ops {
         match op {
@@ -1337,62 +1286,28 @@ fn apply_ops(
                     .collect();
                 pending_deletes.extend(existing);
             }
-            PreparedOp::ClearDefault | PreparedOp::DropDefault => {
-                let (ni, nd) = flush_pending_delta(
+            op @ (PreparedOp::ClearDefault
+            | PreparedOp::DropDefault
+            | PreparedOp::ClearAll
+            | PreparedOp::DropAll
+            | PreparedOp::ClearNamed
+            | PreparedOp::DropNamed
+            | PreparedOp::ClearGraph(_)
+            | PreparedOp::DropGraph(_)) => {
+                flush_pending_delta(
                     store,
                     reasoner.as_deref_mut(),
                     &mut pending_inserts,
                     &mut pending_deletes,
+                    &mut steps,
                 )?;
-                total_net_inserts.extend(ni);
-                total_net_deletes.extend(nd);
-                clear_graphs_through_reasoner(
-                    store,
-                    reasoner.as_deref_mut(),
-                    &[DEFAULT_GRAPH_ELEMENT_ID],
-                )?;
-            }
-            PreparedOp::ClearAll | PreparedOp::DropAll => {
-                let (ni, nd) = flush_pending_delta(
-                    store,
-                    reasoner.as_deref_mut(),
-                    &mut pending_inserts,
-                    &mut pending_deletes,
-                )?;
-                total_net_inserts.extend(ni);
-                total_net_deletes.extend(nd);
-                let ids: Vec<_> = store.named_graphs.triple_id_index.keys().copied().collect();
+                // Enumerated only now, after the flush, so a graph that an
+                // earlier op of this request created is cleared and logged
+                // too (#884).
+                let ids = op.graphs_to_clear(store);
                 clear_graphs_through_reasoner(store, reasoner.as_deref_mut(), &ids)?;
-            }
-            PreparedOp::ClearNamed | PreparedOp::DropNamed => {
-                let (ni, nd) = flush_pending_delta(
-                    store,
-                    reasoner.as_deref_mut(),
-                    &mut pending_inserts,
-                    &mut pending_deletes,
-                )?;
-                total_net_inserts.extend(ni);
-                total_net_deletes.extend(nd);
-                let ids: Vec<_> = store
-                    .named_graphs
-                    .triple_id_index
-                    .keys()
-                    .copied()
-                    .filter(|&id| id != DEFAULT_GRAPH_ELEMENT_ID)
-                    .collect();
-                clear_graphs_through_reasoner(store, reasoner.as_deref_mut(), &ids)?;
-            }
-            PreparedOp::ClearGraph(iri) | PreparedOp::DropGraph(iri) => {
-                let (ni, nd) = flush_pending_delta(
-                    store,
-                    reasoner.as_deref_mut(),
-                    &mut pending_inserts,
-                    &mut pending_deletes,
-                )?;
-                total_net_inserts.extend(ni);
-                total_net_deletes.extend(nd);
-                if let Some(id) = store.lookup_named_graph_id(&iri) {
-                    clear_graphs_through_reasoner(store, reasoner.as_deref_mut(), &[id])?;
+                if !ids.is_empty() {
+                    steps.push(AppliedStep::Clear(ids));
                 }
             }
             PreparedOp::CreateGraph(iri) => {
@@ -1520,12 +1435,15 @@ fn apply_ops(
     // `flush_pending_delta`) rolls the delta back and rebuilds a
     // consistent closure before returning — see
     // https://github.com/daghovland/rdf-datalog/issues/301.
-    let (net_inserts, net_deletes) =
-        flush_pending_delta(store, reasoner, &mut pending_inserts, &mut pending_deletes)?;
-    total_net_inserts.extend(net_inserts);
-    total_net_deletes.extend(net_deletes);
+    flush_pending_delta(
+        store,
+        reasoner,
+        &mut pending_inserts,
+        &mut pending_deletes,
+        &mut steps,
+    )?;
 
-    Ok((total_net_inserts, total_net_deletes))
+    Ok(steps)
 }
 
 // ── WHERE-form pattern updates ────────────────────────────────────────────────
@@ -1537,8 +1455,6 @@ fn apply_ops(
 // `SELECT * WHERE { ... }` query and reusing the `sparql_parser` query
 // executor to obtain solution bindings, then materialising the DELETE/INSERT
 // templates (themselves parsed as a bare BGP) once per solution row.
-//
-// Not yet logged to the changelog for persistence.
 
 /// Parse `pattern` as the WHERE clause of a `SELECT * WHERE { pattern }`
 /// query and execute it against `store`, returning the solution rows.
@@ -1972,10 +1888,10 @@ fn load_fetched(
     Ok(quads)
 }
 
-/// Convenience wrapper: parse, discard log entries, apply.
+/// Convenience wrapper: prepare and apply, without logging.
 /// Use only when persistence is not configured and no incremental reasoner is active.
 pub fn execute_update(store: &mut Datastore, ops: Vec<UpdateOp>) -> Result<(), String> {
-    let (prepared, _) = prepare_update("ds", store, ops)?;
+    let prepared = prepare_update(ops)?;
     apply_prepared_update(store, prepared, None, NetworkPolicy::Deny)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -2133,6 +2049,7 @@ pub(crate) fn ssrf_preflight(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::persistence::to_repr;
 
     // ── SSRF unit tests ───────────────────────────────────────────────────────
 
@@ -2513,22 +2430,20 @@ mod tests {
         assert!(parse_update("MANGLE DATA { }").is_err());
     }
 
-    /// Regression: log entries and applied quads must describe the same triples.
-    ///
-    /// Previously `ops_to_log_entries` and `execute_update` each parsed the same
-    /// Turtle content independently. `prepare_update` now parses once and derives
-    /// both the WAL entries and the in-memory apply from the single result.
+    /// Log entries and applied quads must describe the same triples: the
+    /// entries come from what the apply changed ([`AppliedUpdate::log_entries`], #884).
     #[test]
     fn insert_log_entries_match_applied_quads() {
         let content = r#"<http://example.org/s> <http://example.org/p> <http://example.org/o> ."#;
         let ops = parse_update(&format!("INSERT DATA {{ {content} }}")).unwrap();
 
         let mut store = Datastore::new(64);
-        let (prepared, log_entries) = prepare_update("ds", &store, ops).unwrap();
+        let prepared = prepare_update(ops).unwrap();
+        let applied =
+            apply_prepared_update(&mut store, prepared, None, NetworkPolicy::Deny).unwrap();
+        let log_entries = applied.log_entries("ds", &store);
 
         assert_eq!(log_entries.len(), 1, "one triple → one log entry");
-
-        apply_prepared_update(&mut store, prepared, None, NetworkPolicy::Deny).unwrap();
 
         // The single quad in the store must match the single log entry.
         let quads: Vec<_> = store
@@ -2600,7 +2515,7 @@ mod tests {
         let policy = NetworkPolicy::Deny;
         let ops = parse_update("LOAD <http://example.org/data.ttl>").unwrap();
         let mut store = Datastore::new(64);
-        let (prepared, _) = prepare_update("ds", &store, ops).unwrap();
+        let prepared = prepare_update(ops).unwrap();
         let result = apply_prepared_update(&mut store, prepared, None, policy);
         assert!(result.is_err(), "Deny policy must return error");
         let msg = result.unwrap_err().to_string();
@@ -2617,7 +2532,7 @@ mod tests {
         // Seed the store with the triple.
         let mut store = Datastore::new(64);
         let insert_ops = parse_update(&format!("INSERT DATA {{ {content} }}")).unwrap();
-        let (prepared, _) = prepare_update("ds", &store, insert_ops).unwrap();
+        let prepared = prepare_update(insert_ops).unwrap();
         apply_prepared_update(&mut store, prepared, None, NetworkPolicy::Deny).unwrap();
         assert_eq!(
             store
@@ -2629,14 +2544,15 @@ mod tests {
 
         // Now delete it.
         let delete_ops = parse_update(&format!("DELETE DATA {{ {content} }}")).unwrap();
-        let (prepared, log_entries) = prepare_update("ds", &store, delete_ops).unwrap();
+        let prepared = prepare_update(delete_ops).unwrap();
+        let applied =
+            apply_prepared_update(&mut store, prepared, None, NetworkPolicy::Deny).unwrap();
+        let log_entries = applied.log_entries("ds", &store);
         assert_eq!(log_entries.len(), 1, "one log entry for the deletion");
         assert!(
             matches!(log_entries[0], LogEntry::DeleteQuad { .. }),
             "log entry should be DeleteQuad"
         );
-
-        apply_prepared_update(&mut store, prepared, None, NetworkPolicy::Deny).unwrap();
         assert_eq!(
             store
                 .named_graphs

@@ -247,22 +247,17 @@ pub async fn dataset_update_post(
         }
     }
 
-    // Parse Turtle content once; build WAL entries and prepared apply in one pass.
-    // Stamp with THIS dataset's name (`ds_state.dataset_name`), not the root
-    // `state`'s -- `state` here is always the un-scoped top-level AppState
-    // (aliasing "ds"), which would silently mislabel every non-"ds" write.
-    // See https://github.com/daghovland/rdf-datalog/issues/670.
-    let (prepared, log_entries) =
-        match sparql_update::prepare_update(&ds_state.dataset_name, &store, ops) {
-            Ok(pair) => pair,
-            Err(e) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    format!("Update prepare error: {e}"),
-                )
-                    .into_response();
-            }
-        };
+    // Parse Turtle content once.
+    let prepared = match sparql_update::prepare_update(ops) {
+        Ok(prepared) => prepared,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                format!("Update prepare error: {e}"),
+            )
+                .into_response();
+        }
+    };
 
     // Per-dataset stores now each have their own reasoner slot (see
     // issue #390 / #469), which is `Some` when a ruleset is currently
@@ -346,7 +341,12 @@ pub async fn dataset_update_post(
     // https://github.com/daghovland/rdf-datalog/issues/877.
     if let Some(ref changelog) = state.changelog {
         let mut cl = changelog.lock().await;
-        if let Err(e) = cl.append_batch(&log_entries) {
+        // Stamp with THIS dataset's name (`ds_state.dataset_name`), not the
+        // root `state`'s -- `state` here is always the un-scoped top-level
+        // AppState (aliasing "ds"), which would silently mislabel every
+        // non-"ds" write. See https://github.com/daghovland/rdf-datalog/issues/670.
+        let entries = applied.log_entries(&ds_state.dataset_name, &store);
+        if let Err(e) = cl.append_batch(&entries) {
             drop(cl);
             let rollback = roll_back_update(applied, &mut store, &ds_state.reasoner).await;
             let detail = match rollback {

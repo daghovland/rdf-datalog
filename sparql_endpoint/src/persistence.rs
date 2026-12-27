@@ -487,21 +487,7 @@ impl QuadChangelog {
                 });
             }
             for quad in ds.named_graphs.get_all_quads() {
-                let graph = if quad.triple_id == DEFAULT_GRAPH_ELEMENT_ID {
-                    None
-                } else {
-                    match ds.resources.get_graph_element(quad.triple_id) {
-                        GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => Some(iri.0.clone()),
-                        _ => None,
-                    }
-                };
-                new_entries.push(LogEntry::InsertQuad {
-                    dataset: (*name).to_string(),
-                    graph,
-                    s: to_repr(ds.resources.get_graph_element(quad.subject)),
-                    p: to_repr(ds.resources.get_graph_element(quad.predicate)),
-                    o: to_repr(ds.resources.get_graph_element(quad.obj)),
-                });
+                new_entries.push(insert_quad_entry(name, ds, quad));
             }
         }
         new_entries.extend(preserved_ruleset_entries);
@@ -679,6 +665,59 @@ fn graph_id_for(ds: &mut Datastore, graph_iri: Option<&str>) -> dag_rdf::GraphEl
             iri.to_owned(),
         )))),
     }
+}
+
+// ── Entry construction ────────────────────────────────────────────────────────
+
+/// The `graph` field of an entry for graph id `graph_id` of `store`: `None`
+/// for the default graph, `Some(iri)` for a named graph. A graph named by
+/// anything other than an IRI is also mapped to `None`, as `LogEntry` has
+/// no way to name it.
+fn graph_iri(store: &Datastore, graph_id: dag_rdf::GraphElementId) -> Option<String> {
+    if graph_id == DEFAULT_GRAPH_ELEMENT_ID {
+        return None;
+    }
+    match store.resources.get_graph_element(graph_id) {
+        GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => Some(iri.0.clone()),
+        _ => None,
+    }
+}
+
+/// A [`LogEntry::InsertQuad`] for `quad`, whose ids belong to `store`.
+pub fn insert_quad_entry(dataset: &str, store: &Datastore, quad: Quad) -> LogEntry {
+    LogEntry::InsertQuad {
+        dataset: dataset.to_owned(),
+        graph: graph_iri(store, quad.triple_id),
+        s: to_repr(store.resources.get_graph_element(quad.subject)),
+        p: to_repr(store.resources.get_graph_element(quad.predicate)),
+        o: to_repr(store.resources.get_graph_element(quad.obj)),
+    }
+}
+
+/// A [`LogEntry::DeleteQuad`] for `quad`, whose ids belong to `store`.
+pub fn delete_quad_entry(dataset: &str, store: &Datastore, quad: Quad) -> LogEntry {
+    LogEntry::DeleteQuad {
+        dataset: dataset.to_owned(),
+        graph: graph_iri(store, quad.triple_id),
+        s: to_repr(store.resources.get_graph_element(quad.subject)),
+        p: to_repr(store.resources.get_graph_element(quad.predicate)),
+        o: to_repr(store.resources.get_graph_element(quad.obj)),
+    }
+}
+
+/// A [`LogEntry::ClearGraph`] for graph id `graph_id` of `store`, or `None`
+/// for a named graph that is not named by an IRI: mapping it to `None` like
+/// `graph_iri` does would clear the default graph on replay.
+pub fn clear_graph_entry(
+    dataset: &str,
+    store: &Datastore,
+    graph_id: dag_rdf::GraphElementId,
+) -> Option<LogEntry> {
+    let graph = graph_iri(store, graph_id);
+    (graph.is_some() || graph_id == DEFAULT_GRAPH_ELEMENT_ID).then(|| LogEntry::ClearGraph {
+        dataset: dataset.to_owned(),
+        graph,
+    })
 }
 
 // ── Conversion helpers ────────────────────────────────────────────────────────
