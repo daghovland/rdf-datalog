@@ -435,3 +435,50 @@ pub fn eli_axiom_extractor(axiom: &ClassAxiom) -> Option<Vec<Formula>> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iri(s: &str) -> FullIri {
+        FullIri(IriReference(format!("http://ex.org/{s}")))
+    }
+
+    fn named(s: &str) -> ClassExpression {
+        ClassExpression::ClassName(iri(s))
+    }
+
+    fn some(prop: &str, filler: &str) -> ClassExpression {
+        ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri(prop)),
+            Box::new(named(filler)),
+        )
+    }
+
+    #[test]
+    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
+    fn different_expressions_of_equal_debug_length_get_different_representatives() {
+        let a = some("eats", "Fish");
+        let b = some("uses", "Fuel");
+        assert_eq!(format!("{a:?}").len(), format!("{b:?}").len());
+        assert_ne!(concept_representative(&a), concept_representative(&b));
+
+        let cat = named("Cat");
+        let car = named("Car");
+        assert_ne!(concept_representative(&cat), concept_representative(&car));
+    }
+
+    #[test]
+    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
+    fn equal_expressions_get_the_same_representative() {
+        let a = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        let b = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        assert_eq!(concept_representative(&a), concept_representative(&b));
+    }
+
+    #[test]
+    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
+    fn named_class_is_its_own_representative() {
+        assert_eq!(concept_representative(&named("Cat")), iri("Cat"));
+    }
+}
