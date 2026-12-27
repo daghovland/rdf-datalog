@@ -54,6 +54,13 @@ pub enum TranslatorError {
     /// since an `owl:Thing` approximation is unsound when the malformed
     /// expression appears in subclass position (it would assert the
     /// superclass holds for every individual in the store).
+    ///
+    /// Since <https://github.com/daghovland/rdf-datalog/issues/837> this is
+    /// also returned when a blank node used as a class is not a recognised
+    /// class expression (no typing triple and no shape to infer one from, an
+    /// `owl:Class` without a defining triple, an `owl:Restriction` without a
+    /// restriction predicate, or a contradictory untyped shape), and when a
+    /// literal or triple term is used as a class.
     #[error("malformed class expression: {0}")]
     MalformedClassExpression(String),
 }

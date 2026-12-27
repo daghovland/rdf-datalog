@@ -803,6 +803,92 @@ ex:b ex:hasParent ex:c .
     ));
 }
 
+// ── Untyped anonymous class expressions (#837) ──────────────────────────────
+//
+// A blank node used as a class without `rdf:type owl:Class`/`owl:Restriction`
+// used to become `owl:Thing`. In subclass position, OWL-RL reasoning then
+// made every individual a member of the superclass. See
+// https://github.com/daghovland/rdf-datalog/issues/837.
+
+fn reason_over(ttl: &str) -> Datastore {
+    let mut ds = Datastore::new(1_000);
+    parse_turtle(&mut ds, ttl.as_bytes()).expect("Turtle parse should succeed");
+    let ontology_doc = rdf2owl(&mut ds).unwrap();
+    let rules = owl2datalog(&mut ds.resources, &ontology_doc.ontology);
+    evaluate_rules(rules, &mut ds).unwrap();
+    ds
+}
+
+/// `ex:c` is typed `owl:Thing` explicitly: under the old fallback the node
+/// became `owl:Thing`, and `owl:Thing ⊑ ex:B` then made `ex:c` an `ex:B`.
+///
+/// Only the negative half is checked here: `ObjectOneOf` in subclass
+/// position derives nothing yet, typed or not
+/// (https://github.com/daghovland/rdf-datalog/issues/907). That the untyped
+/// node is parsed as `ObjectOneOf` is checked in
+/// `rdf_owl_translator/tests/untyped_class_expressions.rs`.
+#[test]
+fn untyped_one_of_in_subclass_position_does_not_type_other_individuals() {
+    let ds = reason_over(
+        r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:C a owl:Class .
+[ owl:oneOf ( ex:a ex:b ) ] rdfs:subClassOf ex:B .
+ex:c a ex:C , owl:Thing .
+"#,
+    );
+    assert!(
+        !has_triple(
+            &ds,
+            "http://example.org/c",
+            RDF_TYPE,
+            "http://example.org/B"
+        ),
+        "ex:c is not in the owl:oneOf; it must not become an ex:B via owl:Thing"
+    );
+}
+
+#[test]
+fn untyped_some_values_from_in_subclass_position_types_only_matching_subjects() {
+    let ds = reason_over(
+        r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:C a owl:Class .
+ex:p a owl:ObjectProperty .
+[ owl:onProperty ex:p ; owl:someValuesFrom ex:C ] rdfs:subClassOf ex:B .
+ex:x ex:p ex:y .
+ex:y a ex:C .
+ex:z a ex:C , owl:Thing .
+"#,
+    );
+    assert!(
+        has_triple(
+            &ds,
+            "http://example.org/x",
+            RDF_TYPE,
+            "http://example.org/B"
+        ),
+        "ex:x has an ex:p to an ex:C, so it must be an ex:B"
+    );
+    assert!(
+        !has_triple(
+            &ds,
+            "http://example.org/z",
+            RDF_TYPE,
+            "http://example.org/B"
+        ),
+        "ex:z has no ex:p; it must not become an ex:B via owl:Thing"
+    );
+}
+
 // ── Tests that cannot be translated (not implemented) ────────────────────────
 //
 // TableauWorks / Imf2AlcWorks: the Tableau (ALC) reasoner is not implemented

@@ -197,7 +197,7 @@ pub(crate) fn extract_axiom(
                             let ces: Vec<ClassExpression> = list
                                 .iter()
                                 .map(|&id| decls.class_expression(id, res))
-                                .collect();
+                                .collect::<Result<_, _>>()?;
                             Some(Axiom::AxiomClassAxiom(ClassAxiom::DisjointClasses(
                                 axiom_anns, ces,
                             )))
@@ -376,7 +376,7 @@ pub(crate) fn extract_axiom(
                     if res.get_named_resource(triple.obj).is_none() {
                         return Ok(None);
                     }
-                    let ce = decls.class_expression(triple.obj, res);
+                    let ce = decls.class_expression(triple.obj, res)?;
                     let subj_gel = res.get_graph_element(triple.subject);
                     let individual = try_get_individual(subj_gel)?;
                     Some(Axiom::AxiomAssertion(Assertion::ClassAssertion(
@@ -388,8 +388,8 @@ pub(crate) fn extract_axiom(
 
         // ── rdfs:subClassOf ─────────────────────────────────────────────────
         p if p == ids.rdfs_sub_class_of_id => {
-            let sub_ce = decls.class_expression(triple.subject, res);
-            let sup_ce = decls.class_expression(triple.obj, res);
+            let sub_ce = decls.class_expression(triple.subject, res)?;
+            let sup_ce = decls.class_expression(triple.obj, res)?;
             Some(Axiom::AxiomClassAxiom(ClassAxiom::SubClassOf(
                 axiom_anns, sub_ce, sup_ce,
             )))
@@ -407,8 +407,8 @@ pub(crate) fn extract_axiom(
                     dr.clone(),
                 )));
             }
-            let sub_ce = decls.class_expression(triple.subject, res);
-            let obj_ce = decls.class_expression(triple.obj, res);
+            let sub_ce = decls.class_expression(triple.subject, res)?;
+            let obj_ce = decls.class_expression(triple.obj, res)?;
             Some(Axiom::AxiomClassAxiom(ClassAxiom::EquivalentClasses(
                 axiom_anns,
                 vec![sub_ce, obj_ce],
@@ -417,8 +417,8 @@ pub(crate) fn extract_axiom(
 
         // ── owl:disjointWith ────────────────────────────────────────────────
         p if p == ids.owl_disjoint_with_id => {
-            let sub_ce = decls.class_expression(triple.subject, res);
-            let obj_ce = decls.class_expression(triple.obj, res);
+            let sub_ce = decls.class_expression(triple.subject, res)?;
+            let obj_ce = decls.class_expression(triple.obj, res)?;
             Some(Axiom::AxiomClassAxiom(ClassAxiom::DisjointClasses(
                 axiom_anns,
                 vec![sub_ce, obj_ce],
@@ -438,7 +438,7 @@ pub(crate) fn extract_axiom(
             let ces: Vec<ClassExpression> = list
                 .iter()
                 .map(|&id| decls.class_expression(id, res))
-                .collect();
+                .collect::<Result<_, _>>()?;
             Some(Axiom::AxiomClassAxiom(ClassAxiom::DisjointUnion(
                 axiom_anns,
                 FullIri(class_iri.clone()),
@@ -522,7 +522,7 @@ pub(crate) fn extract_axiom(
 
         // ── rdfs:domain ─────────────────────────────────────────────────────
         p if p == ids.rdfs_domain_id => {
-            let range_ce = decls.class_expression(triple.obj, res);
+            let range_ce = decls.class_expression(triple.obj, res)?;
             Some(decls.object_or_data_property(
                 triple.subject,
                 res,
@@ -544,26 +544,24 @@ pub(crate) fn extract_axiom(
         }
 
         // ── rdfs:range ──────────────────────────────────────────────────────
+        // The class expression is resolved inside the object-property arm
+        // only: for a data property the object is a data range.
         p if p == ids.rdfs_range_id => Some(decls.object_or_data_property(
             triple.subject,
             res,
             |ope| {
-                let obj_ce = decls.class_expression(triple.obj, res);
-                Axiom::AxiomObjectPropertyAxiom(ObjectPropertyAxiom::ObjectPropertyRange(
-                    axiom_anns.clone(),
-                    ope,
-                    obj_ce,
+                let obj_ce = decls.class_expression(triple.obj, res)?;
+                Ok(Axiom::AxiomObjectPropertyAxiom(
+                    ObjectPropertyAxiom::ObjectPropertyRange(axiom_anns.clone(), ope, obj_ce),
                 ))
             },
             |dp| {
                 let obj_dr = decls.data_range(triple.obj, res);
-                Axiom::AxiomDataPropertyAxiom(DataPropertyAxiom::DataPropertyRange(
-                    axiom_anns.clone(),
-                    dp,
-                    obj_dr,
+                Ok(Axiom::AxiomDataPropertyAxiom(
+                    DataPropertyAxiom::DataPropertyRange(axiom_anns.clone(), dp, obj_dr),
                 ))
             },
-        )),
+        )?),
 
         // ── owl:inverseOf ───────────────────────────────────────────────────
         p if p == ids.owl_object_inverse_of_id => {
