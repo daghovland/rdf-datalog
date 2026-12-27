@@ -284,6 +284,38 @@ per_route!(
     insert_clear_insert_survives_restart_dataset
 );
 
+/// `DELETE DATA X ; INSERT DATA X` of an existing fact: whatever the live
+/// outcome is (that is #898's to decide), the replayed store must agree.
+async fn delete_insert_same_fact_replays_like_live(route: Route) {
+    let dir = tempfile::tempdir().unwrap();
+    let pattern = "ex:x ex:p ex:o";
+    let live = {
+        let server = common::TestServer::start_writable_persistent("", dir.path()).await;
+        accepted(&server, route, "INSERT DATA { ex:x ex:p ex:o . }").await;
+        accepted(
+            &server,
+            route,
+            "DELETE DATA { ex:x ex:p ex:o . } ; INSERT DATA { ex:x ex:p ex:o . }",
+        )
+        .await;
+        let live = ask(&server, pattern).await;
+        server.shutdown().await;
+        live
+    };
+    let server = common::TestServer::start_writable_persistent("", dir.path()).await;
+    assert_eq!(
+        ask(&server, pattern).await,
+        live,
+        "after restart `{pattern}` must be as it was live"
+    );
+    server.shutdown().await;
+}
+per_route!(
+    delete_insert_same_fact_replays_like_live,
+    delete_insert_same_fact_replays_like_live_root,
+    delete_insert_same_fact_replays_like_live_dataset
+);
+
 // ── Derived quads are not logged ─────────────────────────────────────────────
 
 /// Base facts written by `INSERT ... WHERE` survive a restart, and the quads

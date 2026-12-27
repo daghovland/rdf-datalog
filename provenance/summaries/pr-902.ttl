@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:902 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_endpoint: log INSERT/DELETE WHERE, LOAD and transaction commits to the changelog (#884)" ;
+    bl:number 902 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:884 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr902 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:884 ;
+    prov:startedAtTime "2026-12-27T00:23:38Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-27T00:45:58Z"^^xsd:dateTime .
+
+session:pr902Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #884 found accepted writes that never reached the changelog, so a persistent dataset lost them on restart: INSERT/DELETE ... WHERE and LOAD, whose quads are only known at apply time, and transaction commits, which had no changelog code at all. It also suspected that CLEAR/DROP NAMED and ALL, which enumerated graphs at prepare time, missed a graph an earlier op of the same request created; a test confirmed that the replayed store kept such a graph. Since #877 (PR #878) the update routes append only after the apply and the owl:Nothing check succeed, so the issue proposed logging the applied delta instead of the prepared ops. PR #896 had rejected rebuilding DeleteQuad entries from AppliedUpdate's net_deletes, because the two accumulated vectors lose the order relative to inserts and CLEAR entries. The fix therefore records ordered steps instead of totals: apply_ops pushes one Delta step per flush (its net deletes and net inserts, which are disjoint) and one Clear step per eager CLEAR/DROP, holding the graph ids enumerated after the preceding flush. AppliedUpdate::log_entries turns them into entries at log time, using the live store's ids, after the owl:Nothing check. Replaying ClearGraph on the base-only replay store matches the live CLEAR, which removes base facts only (decision 11). Flush inserts are the request's own quads, never what the reasoner derived, so derived quads are never logged; a test replays the redb file without rules to check this. prepare_update no longer builds entries, so it lost its dataset and store parameters. Transaction commit appends its net deletes and inserts after the owl:Nothing check and shares one undo helper with that check for a failed append. AppliedUpdate kept no extra Datastore clone (decision 12): the steps hold only quads and graph ids. Because the log now follows the live store, #898 (DELETE DATA X ; INSERT DATA X ends with X deleted) no longer makes live and replayed state differ, whatever #898 decides. Two bugs found while reading persistence were filed rather than fixed: #904, where compaction writes derived quads as base facts, and #905, where blank nodes from separate INSERT DATA requests, and after replay, can merge." ;
+    agp:abstractText "Log the base-fact changes an update applied, as ordered per-flush and per-CLEAR steps, so WHERE updates, LOAD and commits survive restarts." ;
+    agp:decisionPoint session:pr902Decision ;
+    agp:reasoningFor ghpull:902 ;
+    prov:wasGeneratedBy session:pr902 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr902Decision a agp:Decision ;
+    agp:summaryText "Record an ordered list of applied steps (one Delta per flush, one Clear per eager CLEAR/DROP with the graph ids enumerated at apply time) and log it after acceptance; keep ClearGraph entries rather than per-quad deletes." ;
+    agp:alternative "Keeping prepare-time entries and adding apply-time entries only for WHERE updates and LOAD was rejected: two sources with no shared order, and the CLEAR NAMED bug stays. Logging the request text and re-running it on replay was rejected: WHERE results depend on derived facts, so replay would need the reasoner between ops, LOAD would fetch a URL that may have changed, and NOW(), RAND(), UUID() and blank nodes differ per run. Logging the two accumulated net vectors was rejected for the ordering reason PR #896 gave (INSERT X ; CLEAR ; INSERT X). Expanding CLEAR into one DeleteQuad per removed base quad was rejected: it costs a log entry per quad of the graph, and ClearGraph replays identically on the base-only replay store." .
