@@ -707,7 +707,7 @@ pub fn delete_quad_entry(dataset: &str, store: &Datastore, quad: Quad) -> LogEnt
 
 /// A [`LogEntry::ClearGraph`] for graph id `graph_id` of `store`, or `None`
 /// for a named graph that is not named by an IRI: mapping it to `None` like
-/// [`graph_iri`] does would clear the default graph on replay.
+/// `graph_iri` does would clear the default graph on replay.
 pub fn clear_graph_entry(
     dataset: &str,
     store: &Datastore,
