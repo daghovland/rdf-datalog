@@ -331,11 +331,12 @@ fn execute_inner(
             let initial: Vec<PartialSub> = vec![HashMap::new()];
             let budget =
                 select_solution_budget(*distinct, order_by, group_by, projection, *offset, *limit);
+            let active_graph = dataset_active_graph(dataset, datastore);
             let solutions = eval_components_budgeted(
                 where_clause,
                 initial,
                 datastore,
-                dataset_active_graph(dataset, datastore),
+                active_graph.clone(),
                 budget,
                 deadline,
             )?;
@@ -350,7 +351,7 @@ fn execute_inner(
                     .filter(|g| {
                         having
                             .iter()
-                            .all(|expr| eval_having_expr(expr, g, datastore))
+                            .all(|expr| eval_having_expr(expr, g, datastore, &active_graph))
                     })
                     .map(|g| project_aggregate_row(projection, &g, datastore))
                     .collect();
@@ -1068,7 +1069,7 @@ fn execute_select_inner(
             .filter(|g| {
                 having
                     .iter()
-                    .all(|expr| eval_having_expr(expr, g, datastore))
+                    .all(|expr| eval_having_expr(expr, g, datastore, active_graph))
             })
             .map(|g| {
                 // One aggregate row is one query solution — see
