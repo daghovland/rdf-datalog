@@ -19,6 +19,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! Related: [#125](https://github.com/daghovland/rdf-datalog/issues/125)
 
+use crate::persistence::{delete_quad_entry, insert_quad_entry};
 use crate::reasoner_delta::{apply_reasoner_delta, is_deletable};
 use crate::{AppState, constraints};
 use axum::{
@@ -27,6 +28,8 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use dag_rdf::Datastore;
+use dag_rdf::ingress::Quad;
 
 // ── POST /transaction/begin ───────────────────────────────────────────────────
 
@@ -141,38 +144,78 @@ pub async fn transaction_commit(
     if state.reasoner.read().await.is_some() {
         let violations = constraints::check_owl_nothing(&store, 10, 10);
         if !violations.is_empty() {
-            // Undo: reverse inserts and deletes.
-            for &q in &net_inserts {
-                store.remove_quad(q);
-            }
-            for &q in &net_deletes {
-                store.add_quad(q);
-            }
-            // This reverts to a state that was already known-consistent (the
-            // pre-commit snapshot), so a Contradiction here would indicate a
-            // bug rather than bad client data; surface it as 500.
-            let reasoner_slot = state.reasoner.read().await;
-            if let Some(ref reasoner_arc) = *reasoner_slot {
-                let mut reasoner = reasoner_arc.lock().await;
-                if let Err(e) =
-                    apply_reasoner_delta(&mut reasoner, &mut store, &net_inserts, &net_deletes)
-                {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!(
-                            "failed to roll back after owl:Nothing violation \
-                             (store may be inconsistent): {e}"
-                        ),
-                    )
-                        .into_response();
-                }
+            if let Err(e) = undo_commit(&state, &mut store, &net_inserts, &net_deletes).await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!(
+                        "failed to roll back after owl:Nothing violation \
+                         (store may be inconsistent): {e}"
+                    ),
+                )
+                    .into_response();
             }
             let body = constraints::format_409_body(&violations);
             return (StatusCode::CONFLICT, body).into_response();
         }
     }
 
+    // Log the accepted commit, still under the store write lock so log
+    // order matches apply order: its net deletes, then its net inserts.
+    // Both are base-fact changes only, never derived quads. If the append
+    // fails, undo the commit, as the SPARQL Update routes do (#877, #884).
+    if let Some(ref changelog) = state.changelog {
+        let entries: Vec<_> = net_deletes
+            .iter()
+            .map(|&q| delete_quad_entry(&state.dataset_name, &store, q))
+            .chain(
+                net_inserts
+                    .iter()
+                    .map(|&q| insert_quad_entry(&state.dataset_name, &store, q)),
+            )
+            .collect();
+        let mut cl = changelog.lock().await;
+        if let Err(e) = cl.append_batch(&entries) {
+            drop(cl);
+            let detail = match undo_commit(&state, &mut store, &net_inserts, &net_deletes).await {
+                Ok(()) => String::from("commit rolled back"),
+                Err(re) => format!("rollback also failed, store may be inconsistent: {re}"),
+            };
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("persistence error: {e} ({detail})"),
+            )
+                .into_response();
+        }
+    }
+
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Undo an applied commit: remove its net inserts and re-add its net
+/// deletes, through the reasoner if one is loaded so derived facts follow.
+///
+/// This reverts to a state that was already known-consistent (the
+/// pre-commit state), so an error here indicates a bug rather than bad
+/// client data.
+async fn undo_commit(
+    state: &AppState,
+    store: &mut Datastore,
+    net_inserts: &[Quad],
+    net_deletes: &[Quad],
+) -> Result<(), String> {
+    for &q in net_inserts {
+        store.remove_quad(q);
+    }
+    for &q in net_deletes {
+        store.add_quad(q);
+    }
+    let reasoner_slot = state.reasoner.read().await;
+    if let Some(ref reasoner_arc) = *reasoner_slot {
+        let mut reasoner = reasoner_arc.lock().await;
+        apply_reasoner_delta(&mut reasoner, store, net_inserts, net_deletes)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 // ── POST /transaction/<txId>/rollback ────────────────────────────────────────

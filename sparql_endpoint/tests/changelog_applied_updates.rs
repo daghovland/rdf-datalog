@@ -269,8 +269,10 @@ per_route!(
 async fn insert_clear_insert(route: Route) {
     run_scenario(
         route,
-        &["INSERT DATA { ex:x ex:p ex:o . ex:y ex:p ex:o . } ; CLEAR DEFAULT ; \
-           INSERT DATA { ex:y ex:p ex:o . }"],
+        &[
+            "INSERT DATA { ex:x ex:p ex:o . ex:y ex:p ex:o . } ; CLEAR DEFAULT ; \
+           INSERT DATA { ex:y ex:p ex:o . }",
+        ],
         &["ex:y ex:p ex:o"],
         &["ex:x ex:p ex:o"],
     )
@@ -294,10 +296,20 @@ async fn derived_quads_not_logged(route: Route) {
         let server = common::TestServer::start_writable_persistent("", dir.path()).await;
         load_rules(&server, SEED_RULES).await;
         accepted(&server, route, "INSERT DATA { ex:x ex:p ex:o . }").await;
-        accepted(&server, route, "INSERT { ?x a ex:Seed } WHERE { ?x ex:p ex:o }").await;
+        accepted(
+            &server,
+            route,
+            "INSERT { ?x a ex:Seed } WHERE { ?x ex:p ex:o }",
+        )
+        .await;
         // Matches the derived `ex:x a ex:A` and copies it under another
         // predicate: the copy is a base fact, `ex:x a ex:A` is not.
-        accepted(&server, route, "INSERT { ?x ex:was ex:A } WHERE { ?x a ex:A }").await;
+        accepted(
+            &server,
+            route,
+            "INSERT { ?x ex:was ex:A } WHERE { ?x a ex:A }",
+        )
+        .await;
         assert_state(
             &server,
             "live",
@@ -359,7 +371,8 @@ per_route!(
 
 // ── LOAD ─────────────────────────────────────────────────────────────────────
 
-const LOADED_TURTLE: &str = "<http://example.org/l> <http://example.org/p> <http://example.org/o> .\n";
+const LOADED_TURTLE: &str =
+    "<http://example.org/l> <http://example.org/p> <http://example.org/o> .\n";
 
 async fn run_load_scenario(load: impl Fn(&str) -> String, present: &str) {
     let mock_server = MockServer::start().await;
