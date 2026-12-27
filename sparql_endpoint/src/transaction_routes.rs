@@ -139,6 +139,9 @@ pub async fn transaction_commit(
             return e.into_response();
         }
     }
+    // Release the read guard before `undo_commit` takes it again below: a
+    // writer queued in between would otherwise block that second read.
+    drop(reasoner_slot);
 
     // Constraint check: roll back and return 409 if owl:Nothing is instantiated.
     if state.reasoner.read().await.is_some() {
