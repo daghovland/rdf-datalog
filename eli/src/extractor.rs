@@ -38,8 +38,15 @@ fn concept_representative(concept: &ClassExpression) -> Class {
     }
 }
 
-/// True for `C₁ ⊓ … ⊓ Cₙ ⊑ Cᵢ`, which derives nothing. Normalising an axiom that
-/// mentions a named class yields `C ⊑ C`, since the class is its own representative.
+/// True for `A₁ ⊓ … ⊓ Aₙ ⊑ Aᵢ` where every `Aⱼ` is a named class. Such a formula becomes
+/// `(X rdf:type Aᵢ) :- (X rdf:type A₁), …, (X rdf:type Aₙ)`, one variable throughout, so
+/// the head atom is identical to a body atom and the rule can only re-derive a fact that
+/// already holds. Normalising an axiom that mentions a named class yields such formulas
+/// (e.g. `Pet ⊑ Pet`), since a named class is its own representative.
+///
+/// This is not a filter on recursion. A recursive formula, whose head class reappears in
+/// the body at a different variable (`∃partOf.Car ⊑ Car`, `Car ⊑ ∀hasPart.Car`), is a
+/// different formula shape and is kept.
 fn is_tautology(formula: &Formula) -> bool {
     matches!(
         formula,
@@ -521,5 +528,74 @@ mod tests {
             !formulas.iter().any(is_tautology),
             "tautologies left in {formulas:?}"
         );
+    }
+
+    /// Materialises `axiom`'s rules over `edges` (subject, property, object local names)
+    /// plus `c0 rdf:type Car`, and reports whether `c2 rdf:type Car` was derived.
+    fn derives_c2_is_car(axiom: &ClassAxiom, edges: &[(&str, &str, &str)]) -> bool {
+        use dag_rdf::ingress::Triple;
+        use ingress::RdfResource;
+        let mut ds = dag_rdf::Datastore::new(100);
+        let rules = crate::owl2datalog(&mut ds.resources, axiom).expect("an ELI axiom");
+        let id = |ds: &mut dag_rdf::Datastore, name: &str| {
+            let full = if name.starts_with("http") {
+                name.to_owned()
+            } else {
+                format!("http://ex.org/{name}")
+            };
+            ds.resources
+                .add_node_resource(RdfResource::Iri(IriReference(full)))
+        };
+        let rdf_type = id(&mut ds, ingress::RDF_TYPE);
+        let car = id(&mut ds, "Car");
+        let c0 = id(&mut ds, "c0");
+        ds.add_triple(Triple {
+            subject: c0,
+            predicate: rdf_type,
+            obj: car,
+        });
+        for (s, p, o) in edges {
+            let (s, p, o) = (id(&mut ds, s), id(&mut ds, p), id(&mut ds, o));
+            ds.add_triple(Triple {
+                subject: s,
+                predicate: p,
+                obj: o,
+            });
+        }
+        datalog::reasoner::evaluate_rules(rules, &mut ds).expect("materialisation");
+        let c2 = id(&mut ds, "c2");
+        ds.contains_triple(&Triple {
+            subject: c2,
+            predicate: rdf_type,
+            obj: car,
+        })
+    }
+
+    #[test]
+    fn recursive_existential_axiom_is_not_dropped_as_tautology() {
+        // `∃partOf.Car ⊑ Car` becomes `Car(X) :- partOf(X, Y), Car(Y)`. The head class is in
+        // the body, but at another variable: recursion, not a tautology. `c2` is a Car only
+        // after two applications of the rule.
+        let axiom = ClassAxiom::SubClassOf(vec![], some("partOf", "Car"), named("Car"));
+        assert!(derives_c2_is_car(
+            &axiom,
+            &[("c1", "partOf", "c0"), ("c2", "partOf", "c1")]
+        ));
+    }
+
+    #[test]
+    fn recursive_universal_axiom_is_not_dropped_as_tautology() {
+        // `Car ⊑ ∀hasPart.Car` takes the normalised path, where the tautology filter runs.
+        // Its rules recurse through the representative of `∀hasPart.Car`; `c2` is a Car only
+        // after two rounds.
+        let sup = ClassExpression::ObjectAllValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("hasPart")),
+            Box::new(named("Car")),
+        );
+        let axiom = ClassAxiom::SubClassOf(vec![], named("Car"), sup);
+        assert!(derives_c2_is_car(
+            &axiom,
+            &[("c0", "hasPart", "c1"), ("c1", "hasPart", "c2")]
+        ));
     }
 }
