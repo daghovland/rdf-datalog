@@ -76,7 +76,6 @@ fn assert_malformed(result: Result<Vec<Axiom>, TranslatorError>, what: &str) {
 /// no valid members (the #835 error); read as a data range it is not a class.
 /// Either way it is invalid as a class, so the translation is rejected.
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_one_of_literal_in_subclass_position_is_rejected() {
     assert_malformed(
         translate(r#"[ owl:oneOf ( "not an individual" ) ] rdfs:subClassOf :B ."#),
@@ -85,7 +84,6 @@ fn untyped_one_of_literal_in_subclass_position_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_one_of_individuals_is_inferred_as_object_one_of() {
     let axioms = translate("[ owl:oneOf ( :a :b ) ] rdfs:subClassOf :B .").unwrap();
     assert_eq!(
@@ -98,7 +96,6 @@ fn untyped_one_of_individuals_is_inferred_as_object_one_of() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_intersection_of_is_inferred() {
     let axioms = translate("[ owl:intersectionOf ( :C :D ) ] rdfs:subClassOf :B .").unwrap();
     assert_eq!(
@@ -111,7 +108,6 @@ fn untyped_intersection_of_is_inferred() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_complement_of_is_inferred() {
     let axioms = translate("[ owl:complementOf :C ] rdfs:subClassOf :B .").unwrap();
     assert_eq!(
@@ -121,7 +117,6 @@ fn untyped_complement_of_is_inferred() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_some_values_from_restriction_is_inferred() {
     let axioms = translate(
         ":p a owl:ObjectProperty .
@@ -140,7 +135,6 @@ fn untyped_some_values_from_restriction_is_inferred() {
 /// An untyped node nested inside a typed one resolves too: the outer
 /// intersection's member is the untyped restriction, not `owl:Thing`.
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_restriction_nested_in_typed_intersection_is_inferred() {
     let axioms = translate(
         ":p a owl:ObjectProperty .
@@ -165,7 +159,6 @@ fn untyped_restriction_nested_in_typed_intersection_is_inferred() {
 /// OWL 2 RDF mapping). Used only as a data range, it must not abort the
 /// translation just because it would be an invalid `ObjectOneOf`.
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_one_of_literals_used_as_data_range_is_accepted() {
     translate(r#":p a owl:DatatypeProperty ; rdfs:range [ owl:oneOf ( "a" "b" ) ] ."#)
         .expect("a data-range-shaped node used only as a data range must not be rejected");
@@ -174,7 +167,6 @@ fn untyped_one_of_literals_used_as_data_range_is_accepted() {
 // ── Rejected ────────────────────────────────────────────────────────────────
 
 #[test]
-#[ignore = "#837 red phase"]
 fn restriction_without_restriction_predicate_is_rejected() {
     assert_malformed(
         translate(
@@ -186,7 +178,6 @@ fn restriction_without_restriction_predicate_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_restriction_without_restriction_predicate_is_rejected() {
     assert_malformed(
         translate(
@@ -198,7 +189,6 @@ fn untyped_restriction_without_restriction_predicate_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn class_without_defining_triple_is_rejected() {
     assert_malformed(
         translate("[ a owl:Class ] rdfs:subClassOf :B ."),
@@ -207,7 +197,6 @@ fn class_without_defining_triple_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn blank_node_without_any_owl_construct_is_rejected() {
     assert_malformed(
         translate(r#"[ rdfs:label "x" ] rdfs:subClassOf :B ."#),
@@ -216,7 +205,6 @@ fn blank_node_without_any_owl_construct_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_node_with_class_and_restriction_predicates_is_rejected() {
     assert_malformed(
         translate(
@@ -229,7 +217,6 @@ fn untyped_node_with_class_and_restriction_predicates_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_node_with_two_class_constructors_is_rejected() {
     assert_malformed(
         translate("[ owl:unionOf ( :C :D ) ; owl:complementOf :E ] rdfs:subClassOf :B ."),
@@ -240,7 +227,6 @@ fn untyped_node_with_two_class_constructors_is_rejected() {
 /// A rejected node nested in a typed expression rejects the whole
 /// translation instead of becoming an `owl:Thing` member.
 #[test]
-#[ignore = "#837 red phase"]
 fn unrecognised_blank_node_nested_in_typed_union_is_rejected() {
     assert_malformed(
         translate(
@@ -251,7 +237,6 @@ fn unrecognised_blank_node_nested_in_typed_union_is_rejected() {
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn literal_in_class_position_is_rejected() {
     assert_malformed(
         translate(r#":A rdfs:subClassOf "not a class" ."#),
@@ -262,7 +247,6 @@ fn literal_in_class_position_is_rejected() {
 /// The unrecognised node is only an error when used as a class. The same
 /// node as the object of an annotation-like triple is ignored as before.
 #[test]
-#[ignore = "#837 red phase"]
 fn unrecognised_blank_node_not_used_as_class_is_accepted() {
     translate(r#":A a owl:Class ; :note [ rdfs:label "x" ] ."#)
         .expect("a blank node never used as a class must not be rejected");

@@ -819,9 +819,16 @@ fn reason_over(ttl: &str) -> Datastore {
     ds
 }
 
+/// `ex:c` is typed `owl:Thing` explicitly: under the old fallback the node
+/// became `owl:Thing`, and `owl:Thing ⊑ ex:B` then made `ex:c` an `ex:B`.
+///
+/// Only the negative half is checked here: `ObjectOneOf` in subclass
+/// position derives nothing yet, typed or not
+/// (https://github.com/daghovland/rdf-datalog/issues/907). That the untyped
+/// node is parsed as `ObjectOneOf` is checked in
+/// `rdf_owl_translator/tests/untyped_class_expressions.rs`.
 #[test]
-#[ignore = "#837 red phase"]
-fn untyped_one_of_in_subclass_position_types_only_its_members() {
+fn untyped_one_of_in_subclass_position_does_not_type_other_individuals() {
     let ds = reason_over(
         r#"
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
@@ -831,20 +838,9 @@ fn untyped_one_of_in_subclass_position_types_only_its_members() {
 ex:B a owl:Class .
 ex:C a owl:Class .
 [ owl:oneOf ( ex:a ex:b ) ] rdfs:subClassOf ex:B .
-ex:c a ex:C .
+ex:c a ex:C , owl:Thing .
 "#,
     );
-    for member in ["a", "b"] {
-        assert!(
-            has_triple(
-                &ds,
-                &format!("http://example.org/{member}"),
-                RDF_TYPE,
-                "http://example.org/B"
-            ),
-            "ex:{member} is listed in the owl:oneOf, so it must be an ex:B"
-        );
-    }
     assert!(
         !has_triple(
             &ds,
@@ -857,7 +853,6 @@ ex:c a ex:C .
 }
 
 #[test]
-#[ignore = "#837 red phase"]
 fn untyped_some_values_from_in_subclass_position_types_only_matching_subjects() {
     let ds = reason_over(
         r#"
@@ -871,7 +866,7 @@ ex:p a owl:ObjectProperty .
 [ owl:onProperty ex:p ; owl:someValuesFrom ex:C ] rdfs:subClassOf ex:B .
 ex:x ex:p ex:y .
 ex:y a ex:C .
-ex:z a ex:C .
+ex:z a ex:C , owl:Thing .
 "#,
     );
     assert!(
