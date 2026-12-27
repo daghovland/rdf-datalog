@@ -17,6 +17,7 @@ use crate::{
     AppState,
     constraints::{check_owl_nothing, format_409_body},
     negotiate::{SelectFormat, negotiate_select_format},
+    reasoner_delta::is_deletable,
     serialize::{
         serialize_construct_ntriples,
         sparql_json::{ask_to_sparql_json, to_sparql_json},
@@ -532,11 +533,11 @@ async fn run_transactional_update(update_str: &str, tx_id: &str, state: &AppStat
                 // transaction lock so we can also check previous-request
                 // inserts buffered in tx.pending_inserts.
                 let quads = translate_to_main_ids(&mut store, &tmp);
-                // Pre-filter to quads that exist in the live store or in the
-                // inserts buffered by this specific request.
+                // Pre-filter to base facts of the live store (#888) or quads
+                // in the inserts buffered by this specific request.
                 let candidates: Vec<_> = quads
                     .into_iter()
-                    .filter(|q| store.named_graphs.contains(q) || new_inserts.contains(q))
+                    .filter(|q| is_deletable(&store, q) || new_inserts.contains(q))
                     .collect();
                 new_deletes.extend(candidates);
             }
@@ -576,7 +577,7 @@ async fn run_transactional_update(update_str: &str, tx_id: &str, state: &AppStat
     tx.pending_deletes.extend(
         new_deletes
             .into_iter()
-            .filter(|q| store.named_graphs.contains(q) || all_pending_inserts.contains(q)),
+            .filter(|q| is_deletable(&store, q) || all_pending_inserts.contains(q)),
     );
     tx.last_activity = std::time::Instant::now();
 

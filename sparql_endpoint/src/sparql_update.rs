@@ -14,7 +14,9 @@ Contact: hovlanddag@gmail.com
 //! Spec: <https://www.w3.org/TR/sparql11-update/>
 
 use crate::persistence::{LogEntry, to_repr};
-use crate::reasoner_delta::{DeltaError, apply_reasoner_delta};
+use crate::reasoner_delta::{
+    DeltaError, apply_reasoner_delta, extensional_graph_quads, is_deletable,
+};
 use dag_rdf::ingress::{DEFAULT_GRAPH_ELEMENT_ID, GraphElementId};
 use dag_rdf::{Datastore, GraphElement, IriReference, RdfResource, ingress};
 use datalog::IncrementalReasoner;
@@ -1114,10 +1116,16 @@ pub(crate) fn translate_to_main_ids(store: &mut Datastore, tmp: &Datastore) -> V
 ///
 /// `network` controls how `LOAD` operations are handled.
 ///
-/// Remove every quad in each of `graph_ids` from `store`, routing the
+/// Remove every base quad in each of `graph_ids` from `store`, routing the
 /// removal through `reasoner` (if present) so derived facts that depended
 /// on those base quads -- even ones living in a *different* graph -- are
 /// correctly retracted too.
+///
+/// Only base (extensional) quads are deleted
+/// ([#888](https://github.com/daghovland/rdf-datalog/issues/888)). Derived
+/// quads in the cleared graphs are never deleted directly: those that lose
+/// their support go through reasoner maintenance, and those still derivable
+/// stay, so a graph that rules derive into can be non-empty afterwards.
 ///
 /// Mirrors `graph_store::gsp_delete_inner`'s handling of the semantically
 /// equivalent Graph Store Protocol `DELETE`: a bare `Datastore::remove_graph`
@@ -1146,10 +1154,7 @@ fn clear_graphs_through_reasoner(
 ) -> Result<(), UpdateError> {
     match reasoner {
         Some(r) => {
-            let quads: Vec<_> = graph_ids
-                .iter()
-                .flat_map(|&id| store.named_graphs.get_graph(id))
-                .collect();
+            let quads = extensional_graph_quads(store, graph_ids);
             apply_reasoner_delta(r, store, &quads, &[]).map_err(|e| match e {
                 DeltaError::Contradiction(m) => UpdateError::Contradiction(m),
                 DeltaError::RollbackFailed(m) => UpdateError::Other(m),
@@ -1195,11 +1200,12 @@ fn flush_pending_delta(
 ) -> Result<(Vec<ingress::Quad>, Vec<ingress::Quad>), UpdateError> {
     let delete_set: HashSet<ingress::Quad> = pending_deletes.iter().copied().collect();
 
-    // Only delete quads that actually exist in the live store.
+    // Only delete base facts that exist in the live store: deleting a quad
+    // that is only derived is a no-op (#888).
     let net_deletes: Vec<_> = delete_set
         .iter()
         .copied()
-        .filter(|q| store.named_graphs.contains(q))
+        .filter(|q| is_deletable(store, q))
         .collect();
     for &q in &net_deletes {
         store.remove_quad(q);
@@ -1322,12 +1328,12 @@ fn apply_ops(
             }
             PreparedOp::DeleteData(tmp) => {
                 let quads = translate_to_main_ids(store, &tmp);
-                // Keep only quads that exist in the live store OR are already
-                // in pending_inserts so that an insert-then-delete in the same
-                // request works correctly.
+                // Keep only base facts of the live store (#888) OR quads
+                // already in pending_inserts so that an insert-then-delete in
+                // the same request works correctly.
                 let existing: Vec<_> = quads
                     .into_iter()
-                    .filter(|q| store.named_graphs.contains(q) || pending_inserts.contains(q))
+                    .filter(|q| is_deletable(store, q) || pending_inserts.contains(q))
                     .collect();
                 pending_deletes.extend(existing);
             }
