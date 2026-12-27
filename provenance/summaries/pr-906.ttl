@@ -1,0 +1,36 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:906 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rdf_owl_translator: infer or reject untyped anonymous class expressions instead of owl:Thing (#837)" ;
+    bl:number 906 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:837 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr906 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:837 ;
+    prov:startedAtTime "2026-12-27T01:08:28Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-27T01:14:41Z"^^xsd:dateTime .
+
+session:pr906Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #837: a blank node used as a class that the translator never parsed into a ClassExpression (no rdf:type owl:Class/owl:Restriction, an owl:Restriction without a restriction predicate, an owl:Class without a defining triple) silently became owl:Thing in OntologyDeclarations::class_expression(). In subclass position that is owl:Thing rdfs:subClassOf :B, i.e. every individual is a :B. #426/#835 had fixed only two typed shapes and left this branch out of scope. Dag's direction on the issue: inferring class or restriction from usage is fine, rejecting is fine, silently swallowing is not. The OWL 2 RDF mapping (§3.2.4 Table 13) requires the typing triple and §3.2.5 requires the graph to be fully consumed, so rejection is the spec default; inference is a leniency, modelled on the OWL API's non-strict matchesLax checks, which look only for the predicates and run only when a node is translated as a class. Implemented: untyped blank nodes with exactly one of owl:intersectionOf/unionOf/complementOf/oneOf are parsed as class expressions, ones with owl:onProperty(ies) as restrictions, both via the existing builders; everything else used as a class returns MalformedClassExpression, including a literal in class position. class_expression() now returns Result, because unresolved nodes are only discovered at the axiom_parser call sites, so #835's argument that everything is pre-resolved in build() did not apply. The same predicates build data ranges (Table 12), so build errors for inferred nodes are stored and only returned when the node is used as a class: an untyped owl:oneOf of literals used as a data-property range keeps loading. Before coding, the blast radius was measured by making the fallback panic and running rdf2owl over all 1744 parseable RDF fixtures in the repo plus the OWL test suites: zero hits. Left unchanged and filed as follow-ups: a data range (named, or anonymous rdfs:Datatype, which is not parsed at all) used as a class still becomes owl:Thing (#908); typed owl:Class with several defining triples uses the first (#909). While writing the end-to-end test it turned out ObjectOneOf in subclass position derives nothing in owl2datalog at all (#907)." ;
+    agp:decisionPoint session:pr906Decision ;
+    agp:reasoningFor ghpull:906 ;
+    prov:wasGeneratedBy session:pr906 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr906Decision a agp:Decision ;
+    agp:summaryText "Usage-sensitive inference: build untyped nodes eagerly with the existing builders, but defer their build errors until class_expression() is called on them, so the same shape used as a data range is not rejected." ;
+    agp:alternative "Reject every untyped blank node used as a class (the issue's first option). Simpler and spec-conformant, but Dag preferred inferring the construct where the node's triples identify it, and the OWL API accepts these shapes in non-strict mode." ;
+    agp:alternative "Position-aware owl:Thing/owl:Nothing approximation (#836's lenient mode). Rejected: Dag already chose rejection over approximation as the default in #426, citing doubts that a per-axiom-sound approximation stays sound with stratified negation." ;
+    agp:alternative "Fail eagerly in build() for inferred nodes as for typed ones. Rejected: an untyped owl:oneOf of literals is a valid data-range shape, and would abort loading a document that never uses it as a class." .
