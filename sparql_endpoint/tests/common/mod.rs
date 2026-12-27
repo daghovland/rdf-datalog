@@ -457,6 +457,44 @@ impl TestServer {
         Self::start_inner_with_data_dir(data, false, false, AuthConfig::None, Some(data_dir)).await
     }
 
+    /// Same as [`Self::start_writable_persistent`] with an empty store, plus
+    /// `network_policy` and the test-only loopback bypass, so `LOAD` can
+    /// reach a `wiremock` server on `127.0.0.1`.
+    #[allow(dead_code)]
+    pub async fn start_writable_persistent_with_network_policy(
+        data_dir: &Path,
+        network_policy: NetworkPolicy,
+    ) -> Self {
+        let store = Arc::new(RwLock::new(Datastore::new(1024)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind failed");
+        let addr = listener.local_addr().expect("local_addr");
+        let base_url = format!("http://{}", addr);
+        let config = Config {
+            bind_addr: addr,
+            base_iri: base_url.clone(),
+            read_only: false,
+            max_query_timeout_secs: 10,
+            auth: AuthConfig::None,
+            data_dir: Some(data_dir.to_path_buf()),
+            network_policy,
+            allow_loopback_for_ssrf_tests: true,
+            ..Default::default()
+        };
+        let handle = tokio::spawn(async move {
+            serve_on_listener(store, config, listener)
+                .await
+                .expect("server error");
+        });
+        tokio::task::yield_now().await;
+        TestServer {
+            base_url,
+            client: reqwest::Client::new(),
+            _handle: handle,
+        }
+    }
+
     /// Start a writable server with an already-built store and incremental rules.
     ///
     /// The `store` must be the same `Datastore` that was used to intern the IRI
