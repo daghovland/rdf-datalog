@@ -1123,7 +1123,7 @@ mod tests {
 
     #[test]
     fn hs256_token_rejected_as_unsupported_algorithm() {
-        let hs256_key = EncodingKey::from_secret(b"secret");
+        let hs256_key = EncodingKey::from_secret(b"secret").expect("HS256 key");
         let header = Header::new(Algorithm::HS256);
         let claims = TestClaims {
             iss: "https://test.example.com",
