@@ -9,3 +9,4 @@ dag-rdf = { path = "../dag_rdf" }
 datalog = { path = "../datalog" }
 owl-ontology = { path = "../owl_ontology" }
 log = "0.4"
+sha2 = "0.10"

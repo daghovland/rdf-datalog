@@ -14,14 +14,40 @@ Contact: hovlanddag@gmail.com
 use crate::axioms::{ComplexConcept, Formula, NormalizedConcept};
 use ingress::IriReference;
 use owl_ontology::{Class, ClassAxiom, ClassExpression, FullIri, ObjectPropertyExpression};
+use sha2::{Digest, Sha256};
 
-/// Build a synthetic IRI to represent a complex concept (A_C in the paper).
+/// The class that represents `concept` in the normalised formulas (A_C in the paper).
+///
+/// A named class represents itself. Any other expression gets a helper class whose IRI
+/// ends in the first 128 bits of the SHA-256 digest of the expression's derived `Debug`
+/// form, so equal expressions share one helper class, also across axioms, and different
+/// expressions get different ones ([#887](https://github.com/daghovland/rdf-datalog/issues/887)).
+/// The derived `Debug` form quotes every IRI, so it is distinct for distinct expressions.
+/// The IRI is the same on every run for the same input; expressions that contain
+/// anonymous classes or individuals depend on their parse-order ids.
 fn concept_representative(concept: &ClassExpression) -> Class {
-    let hash = format!("{:?}", concept).len(); // stable enough for a representative IRI
-    FullIri(IriReference(format!(
-        "https://github.org/daghovland/DagSemTools/ConceptRepresentative/{}",
-        hash
-    )))
+    match concept {
+        ClassExpression::ClassName(cls) => cls.clone(),
+        _ => {
+            let digest = Sha256::digest(format!("{concept:?}").as_bytes());
+            let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+            FullIri(IriReference(format!(
+                "https://github.org/daghovland/DagSemTools/ConceptRepresentative/{hex}"
+            )))
+        }
+    }
+}
+
+/// True for `C₁ ⊓ … ⊓ Cₙ ⊑ Cᵢ`, which derives nothing. Normalising an axiom that
+/// mentions a named class yields `C ⊑ C`, since the class is its own representative.
+fn is_tautology(formula: &Formula) -> bool {
+    matches!(
+        formula,
+        Formula::NormalizedConceptInclusion {
+            subclass_conjunction,
+            superclass: NormalizedConcept::AtomicNamedConcept(sup),
+        } if subclass_conjunction.contains(sup)
+    )
 }
 
 /// Try to extract a `ComplexConcept` from a class expression in sub-concept position.
@@ -387,7 +413,11 @@ pub fn eli_axiom_extractor(axiom: &ClassAxiom) -> Option<Vec<Formula>> {
                         superclass_conjunction: sup_e,
                     }])
                 }
-                _ => Some(sub_class_axiom_normalization(axiom)),
+                _ => {
+                    let mut formulas = sub_class_axiom_normalization(axiom);
+                    formulas.retain(|f| !is_tautology(f));
+                    Some(formulas)
+                }
             }
         }
         ClassAxiom::EquivalentClasses(_, classes) => {
@@ -456,7 +486,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
     fn different_expressions_of_equal_debug_length_get_different_representatives() {
         let a = some("eats", "Fish");
         let b = some("uses", "Fuel");
@@ -476,8 +505,21 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
     fn named_class_is_its_own_representative() {
         assert_eq!(concept_representative(&named("Cat")), iri("Cat"));
+    }
+
+    #[test]
+    fn normalisation_drops_tautologies_from_named_class_representatives() {
+        // `Cat ⊑ Pet ⊓ ∃eats.Fish` takes the normalised path. With named classes as their
+        // own representatives, it would otherwise yield `Cat ⊑ Cat` and `Pet ⊑ Pet`.
+        let sup = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        let axiom = ClassAxiom::SubClassOf(vec![], named("Cat"), sup);
+        let formulas = eli_axiom_extractor(&axiom).expect("an ELI axiom");
+        assert!(!formulas.is_empty());
+        assert!(
+            !formulas.iter().any(is_tautology),
+            "tautologies left in {formulas:?}"
+        );
     }
 }

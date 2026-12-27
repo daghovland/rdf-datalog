@@ -848,11 +848,20 @@ fn cat_car_ontology(toy_member: &str) -> String {
 }
 
 #[test]
-#[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
 fn unrelated_equivalences_do_not_share_helper_classes() {
     let ds = reason_over_turtle(&cat_car_ontology("Toy"));
-    assert!(has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Cat"));
-    assert!(has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Pet"));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Cat"
+    ));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Pet"
+    ));
     assert!(
         !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Toy"),
         "tom must not be a Toy: the Car axiom is unrelated to Cat"
@@ -864,12 +873,16 @@ fn unrelated_equivalences_do_not_share_helper_classes() {
 }
 
 #[test]
-#[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
 fn equal_length_named_classes_do_not_share_helper_classes() {
     // `:Vehicle` has a different length than `:Pet`, but `:Cat` and `:Car`
     // still have equally long names.
     let ds = reason_over_turtle(&cat_car_ontology("Vehicle"));
-    assert!(has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Pet"));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Pet"
+    ));
     assert!(
         !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Vehicle"),
         "tom must not be a Vehicle: the Car axiom is unrelated to Cat"
