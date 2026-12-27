@@ -1,0 +1,29 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:903 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "eli: derive helper class IRIs from expression content (#887)" ;
+    bl:number 903 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:887 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr903 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:887 ;
+    prov:startedAtTime "2026-12-27T00:23:45Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-27T00:40:59Z"^^xsd:dateTime .
+
+session:pr903Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #887: eli's concept_representative named the helper class (A_C of the structural transformation) after the length of the class expression's Debug string, so all expressions of equal length shared one helper class. Unrelated axioms were chained through it: with Cat = Pet and eats some Fish and Car = Toy and uses some Fuel, tom a Cat derived tom a Toy. In Gene Ontology about 30,000 expressions collapsed into 10 helper classes. The fix keeps concept_representative a pure function. A named class now represents itself, which is sound because a named class's helper only ever stands in a body next to C subClassOf A_C (negative position) or A_C subClassOf C (positive), so it has the same extension as C in the minimal model. Any other expression gets a helper IRI ending in the first 128 bits of the SHA-256 digest of its derived Debug form; sha2 0.10 was already built for sparql_parser. Equal expressions still share one helper across axioms. With named classes as their own representatives, normalisation produces tautologies C subClassOf C, so eli_axiom_extractor now drops every inclusion whose head class is in its body. Rejected: std DefaultHasher or RandomState (64-bit, not stable across runs or Rust versions); a stateful expression-to-counter map threaded through normalisation (deterministic only for a fixed axiom order, and a larger API change); percent-encoding the canonical form into the IRI (unbounded IRI length for GO's nested expressions). Known limit: expressions with anonymous classes or individuals hash their parse-order ids, so their helper IRIs are stable for the same input but not across edits of it. GO rule generation on the 3.7 GiB dev VM: 83,456 to 111,405 rules after dedup, first owl2datalog call about 430 to 520 ms, materialisation unchanged within noise (GO has no individuals, so it derives no new quads either way)." ;
+    agp:reasoningFor ghpull:903 ;
+    prov:wasGeneratedBy session:pr903 ;
+    prov:wasAttributedTo session:claudeOpus55 .
