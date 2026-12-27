@@ -469,7 +469,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase for #887: https://github.com/daghovland/rdf-datalog/issues/887"]
     fn equal_expressions_get_the_same_representative() {
         let a = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
         let b = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
