@@ -1,16 +1,20 @@
 # "What is currently decided?" -- every bl:Decision in the decision log
 # (#844: backlog/decisions/*.ttl) that no other decision bl:supersedes,
-# ordered by number. Cheap to skim in full before starting work; use
+# ordered by number, with the specification(s) it links (rdfs:seeAlso)
+# in ?specs. Cheap to skim in full before starting work; use
 # decision_search.sparql to search by keyword instead. Not parameterized.
 
 PREFIX bl: <https://dagalog.no/ns/backlog#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-SELECT ?number ?decision ?text ?rationale ?decidedAt WHERE {
+SELECT ?number ?decision ?text ?rationale ?decidedAt (GROUP_CONCAT(STR(?spec); separator=" ") AS ?specs) WHERE {
   ?decision a bl:Decision ;
     bl:decisionNumber ?number ;
     bl:decisionText ?text ;
     bl:decidedAt ?decidedAt .
   OPTIONAL { ?decision bl:decisionRationale ?rationale }
+  OPTIONAL { ?decision rdfs:seeAlso ?spec }
   FILTER NOT EXISTS { ?newer bl:supersedes ?decision }
 }
+GROUP BY ?number ?decision ?text ?rationale ?decidedAt
 ORDER BY ?number

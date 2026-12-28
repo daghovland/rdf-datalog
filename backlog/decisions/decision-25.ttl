@@ -23,5 +23,5 @@ decision:25 a bl:Decision ;
     bl:decisionRationale "How the parser handles graphs that break the mapping is decision 32." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/owl2-mapping-to-rdf/> ;
+    rdfs:seeAlso <https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/> ;
     bl:decisionRelatesTo ghissues:909 .

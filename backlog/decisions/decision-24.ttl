@@ -21,4 +21,4 @@ decision:24 a bl:Decision ;
     bl:decisionText "OWL ontologies follow the OWL 2 Structural Specification and Functional-Style Syntax (Second Edition), a W3C Recommendation." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/owl2-syntax/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2012/REC-owl2-syntax-20121211/> .

@@ -13,7 +13,7 @@
 decision:13 a bl:Decision ;
     bl:decisionNumber 13 ;
     bl:decisionText "Where a W3C recommendation, or another published specification, defines a behaviour, dagalog follows it; a deliberate departure, or an opt-in lenient mode, needs a decision of its own." ;
-    bl:decisionRationale "Bugs #897, #898 and #909 were all departures from a specification that nobody had chosen. Decisions 14 to 31 name the version of each specification in use." ;
+    bl:decisionRationale "Bugs #897, #898 and #909 were all departures from a specification that nobody had chosen. Decisions 14 to 31 and 38 to 41 name the version of each specification in use." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
     bl:decisionRelatesTo ghissues:897, ghissues:898, ghissues:909 .

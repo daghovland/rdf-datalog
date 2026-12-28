@@ -21,4 +21,4 @@ decision:26 a bl:Decision ;
     bl:decisionText "Reasoning follows OWL 2 Profiles (Second Edition): owl2rl2datalog compiles the OWL 2 RL rules of section 4.3, and eli handles the EL constructs." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/owl2-profiles/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2012/REC-owl2-profiles-20121211/> .

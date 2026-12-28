@@ -21,4 +21,4 @@ decision:27 a bl:Decision ;
     bl:decisionText "Manchester Syntax follows the OWL 2 Manchester Syntax (Second Edition), a W3C Working Group Note." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/owl2-manchester-syntax/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2012/NOTE-owl2-manchester-syntax-20121211/> .

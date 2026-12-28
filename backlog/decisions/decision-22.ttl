@@ -21,4 +21,4 @@ decision:22 a bl:Decision ;
     bl:decisionText "Query results are written in the SPARQL 1.1 Query Results JSON, XML and CSV/TSV formats, with the SPARQL 1.2 encoding of triple terms." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/sparql11-results-json/>, <https://www.w3.org/TR/rdf-sparql-XMLres/>, <https://www.w3.org/TR/sparql11-results-csv-tsv/>, <https://www.w3.org/TR/sparql12-results-json/>, <https://www.w3.org/TR/sparql12-results-xml/> .
+    rdfs:seeAlso <https://www.w3.org/TR/sparql11-results-json/>, <https://www.w3.org/TR/2013/REC-rdf-sparql-XMLres-20130321/>, <https://www.w3.org/TR/sparql11-results-csv-tsv/>, <https://www.w3.org/TR/sparql12-results-json/>, <https://www.w3.org/TR/sparql12-results-xml/> .

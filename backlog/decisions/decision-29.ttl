@@ -21,4 +21,4 @@ decision:29 a bl:Decision ;
     bl:decisionText "Dataset canonicalisation follows RDF Dataset Canonicalization (RDFC-1.0), a W3C Recommendation." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/rdf-canon/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2024/REC-rdf-canon-20240521/> .

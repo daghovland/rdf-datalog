@@ -18,8 +18,8 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:30 a bl:Decision ;
     bl:decisionNumber 30 ;
-    bl:decisionText "RML mappings follow the RML-Core specification of the W3C Knowledge Graph Construction Community Group (namespace http://w3id.org/rml/)." ;
+    bl:decisionText "RML mappings follow the RML-Core and RML-IO specifications of the W3C Knowledge Graph Construction Community Group (namespace http://w3id.org/rml/)." ;
     bl:decisionRationale "RML is a Community Group specification, not a W3C Recommendation." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://w3id.org/rml/core/spec> .
+    rdfs:seeAlso <https://w3id.org/rml/core/spec>, <https://w3id.org/rml/io/spec> .
