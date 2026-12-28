@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:919 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_endpoint: bump store generation for every reasoner-delta write (#899)" ;
+    bl:number 919 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:899 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr919 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:899 ;
+    prov:startedAtTime "2026-12-28T10:27:54Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T10:38:15Z"^^xsd:dateTime .
+
+session:pr919Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #899: with a reasoner configured, GSP POST and PUT (every branch: ?default, ?graph=, a new graph, a TriG/N-Quads dataset body), direct-identification PUT/POST/DELETE on /rdf-graphs/*, upload, OTTR and RML changed the store without bumping store.generation. apply_reasoner_delta's reasoner calls change quads at the QuadTable level, which skips Datastore::add_quad/remove_quad's bump. A transaction begun before such a write still committed over it, and a stale If-Match ETag was accepted. #774 (CLEAR/DROP) and #781 (indirect GSP DELETE) had fixed two call sites one at a time, and PR #790 had recorded the alternative of moving the bump into apply_reasoner_delta once a third call site turned up; this PR does that. The bump happens once, on success, only when the filtered delta is non-empty, so a no-op flush in SPARQL Update does not bump with a reasoner when it would not bump without one. The contradiction rollback gets no extra bump and no attempt to restore the old number: its add_quad/remove_quad calls already bump, and generations must only move forward so ETags never repeat. The #781 bump in gsp_delete_inner became redundant and was removed. The #774 bump in sparql_update.rs::clear_graphs_through_reasoner was left in place, because a concurrent agent was editing the neighbouring flush_pending_delta for #898 and a double bump is harmless. Writing the tests first turned up two more paths that skip the bump: upload without a reasoner called QuadTable::add_quad directly, and loading or removing a ruleset rebuilds named_graphs or changes derived facts without bumping. Both now bump. Known remaining asymmetry: a GSP DELETE of a graph with no base facts (only derived quads) does not bump with a reasoner, since the delta is empty, while Datastore::remove_graph bumps without one. CLEAR still bumps through the retained #774 line." ;
+    agp:abstractText "Bump the store generation once inside apply_reasoner_delta, so no reasoner-backed write path can skip it." ;
+    agp:decisionPoint session:pr919Decision ;
+    agp:reasoningFor ghpull:919 ;
+    prov:wasGeneratedBy session:pr919 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr919Decision a agp:Decision ;
+    agp:summaryText "Bump store.generation inside apply_reasoner_delta itself, once on success when the filtered delta is non-empty, rather than adding a store.generation += 1 after each of the dozen call sites. Callers can no longer drift, and the rule matches the non-reasoner paths, which bump through Datastore methods whenever they touch quads." ;
+    agp:alternative "Considered continuing the per-call-site pattern from #774/#781 (one bump after each apply_reasoner_delta call in graph_store.rs, upload.rs, ottr_endpoint.rs and rml_endpoint.rs). Rejected because that is how this bug arose: each new call site had to remember the bump, and eleven did not. Also considered bumping unconditionally, even for an empty delta; rejected because flush_pending_delta calls the helper with empty deltas, which would make no-op updates bump only when a reasoner is loaded." .
