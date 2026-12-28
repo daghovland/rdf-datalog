@@ -63,6 +63,7 @@ use solutions::{
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 // Re-exported so `crate::execute::{eval_expr_as_filter, eval_expression_bool_filter,
@@ -270,6 +271,8 @@ fn execute_inner(
 ) -> Result<QueryResult, ExecError> {
     let where_clause = where_clause_of(query);
     crate::cyclic_bgp::warn_on_cyclic_bgps(where_clause);
+    let _named_graphs_guard =
+        NamedGraphsGuard::install(dataset_named_graphs(dataset_of(query), datastore));
 
     // Apply network policy to SERVICE clauses.
     match network {
@@ -899,6 +902,71 @@ pub(crate) enum ActiveGraph {
     /// (`sparql_endpoint::shacl_endpoint`), which also validates across
     /// the whole store with no graph filter.
     Union,
+    /// The RDF merge of a fixed set of graphs: the default graph of a query
+    /// with several `FROM` clauses (SPARQL 1.1 §13.2, issue #897). Holds
+    /// the sorted, deduplicated ids of the `FROM` graphs the store knows;
+    /// a `FROM` IRI the store has never seen is an empty graph and adds
+    /// nothing. An empty list is an empty default graph (a query whose
+    /// `FROM` IRIs are all unknown, or that has only `FROM NAMED`
+    /// clauses). A single known `FROM` graph is built as `Fixed` instead,
+    /// see [`dataset_active_graph`]. Like `Union`, a triple stored in
+    /// more than one of the graphs is one triple of the merge, so scans
+    /// deduplicate on (subject, predicate, object).
+    Merge(Arc<[GraphElementId]>),
+}
+
+/// The graphs one triple-pattern scan over an [`ActiveGraph`] visits.
+///
+/// `graphs` holds one `quads_matching` graph argument per scan (`None` =
+/// every graph at once). `dedup_triples` is set when the same
+/// (subject, predicate, object) triple can turn up from more than one of
+/// those scans but must give one solution: `Union` and a `Merge` of two or
+/// more graphs.
+pub(crate) struct GraphScan {
+    pub(crate) graphs: Vec<Option<GraphElementId>>,
+    pub(crate) dedup_triples: bool,
+}
+
+impl ActiveGraph {
+    /// Which graphs a scan for one triple pattern must visit under the
+    /// solution `sub`.
+    ///
+    /// For an unbound `GRAPH ?g` under a query with `FROM`/`FROM NAMED`
+    /// clauses, this is one scan per named graph of the query's dataset
+    /// (see [`dataset_named_graphs`]); with no dataset clause it stays one
+    /// unconstrained scan over the whole store, as before #897. A `?g`
+    /// bound to a graph outside the dataset's named graphs scans nothing.
+    fn scan(&self, sub: &PartialSub, datastore: &Datastore) -> GraphScan {
+        let one = |g| GraphScan {
+            graphs: vec![g],
+            dedup_triples: false,
+        };
+        match self {
+            ActiveGraph::Fixed(id) => one(Some(*id)),
+            ActiveGraph::Variable(v) => match sub.get(v).and_then(|val| val.to_id(datastore)) {
+                Some(id) if named_graph_allowed(id) => one(Some(id)),
+                Some(_) => GraphScan {
+                    graphs: Vec::new(),
+                    dedup_triples: false,
+                },
+                None => match current_named_graphs() {
+                    None => one(None),
+                    Some(ids) => GraphScan {
+                        graphs: ids.iter().map(|&id| Some(id)).collect(),
+                        dedup_triples: false,
+                    },
+                },
+            },
+            ActiveGraph::Union => GraphScan {
+                graphs: vec![None],
+                dedup_triples: true,
+            },
+            ActiveGraph::Merge(ids) => GraphScan {
+                graphs: ids.iter().map(|&id| Some(id)).collect(),
+                dedup_triples: ids.len() > 1,
+            },
+        }
+    }
 }
 
 /// Bundles the three pieces of evaluation state threaded through nearly
@@ -940,29 +1008,139 @@ impl<'a> EvalCtx<'a> {
     }
 }
 
-/// Compute the active graph for a query from its dataset clauses.
+/// Compute the active (default) graph for a query from its dataset clauses
+/// (SPARQL 1.1 §13.2, issue #897).
 ///
-/// A `FROM <g>` clause makes `<g>` the default graph; the first such clause wins.
-/// If no `FROM` clauses are present, the default graph is used unchanged.
+/// - No dataset clause: the store's own default graph.
+/// - `FROM <urn:x-arq:UnionGraph>` anywhere: the union default graph
+///   (#834). The union already holds every graph, so other `FROM`s add
+///   nothing to it.
+/// - Otherwise the default graph is the RDF merge of the `FROM` graphs. A
+///   `FROM` IRI the store has never seen names an empty graph: it adds
+///   nothing, and it does not fall back to the store's default graph. One
+///   known graph gives `Fixed`; zero or several give `Merge`. A query with
+///   only `FROM NAMED` clauses thus gets an empty default graph.
 fn dataset_active_graph(dataset: &[DatasetClause], datastore: &Datastore) -> ActiveGraph {
+    if dataset.is_empty() {
+        return ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID);
+    }
+    let mut ids: Vec<GraphElementId> = Vec::new();
     for clause in dataset {
         if let DatasetClause::Default(gel) = clause {
             // Check the ARQ-compatible pseudo-graph IRI *before* the
             // `resource_map` interning lookup below: `UNION_GRAPH_IRI`
             // will essentially never be an interned real graph (nothing
             // ever asserts a graph actually named `urn:x-arq:UnionGraph`),
-            // so checking after the lookup would silently fall through to
-            // "no match" and no-op the whole feature instead of enabling
-            // union mode. See issue #834.
+            // so it would otherwise count as an unknown, empty graph and
+            // no-op the whole feature instead of enabling union mode. See
+            // issue #834.
             if is_union_graph_iri(gel) {
                 return ActiveGraph::Union;
             }
             if let Some(&id) = datastore.resources.resource_map.get(gel) {
-                return ActiveGraph::Fixed(id);
+                ids.push(id);
             }
         }
     }
-    ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID)
+    ids.sort_unstable();
+    ids.dedup();
+    match ids.as_slice() {
+        [id] => ActiveGraph::Fixed(*id),
+        _ => ActiveGraph::Merge(ids.into()),
+    }
+}
+
+/// The named graphs of a query's dataset (SPARQL 1.1 §13.2, issue #897):
+/// `None` when the query has no dataset clause, so `GRAPH` ranges over the
+/// store's own named graphs; otherwise the sorted, deduplicated ids of the
+/// `FROM NAMED` graphs the store knows (empty if there are only `FROM`
+/// clauses, or every `FROM NAMED` IRI is unknown).
+///
+/// `FROM <urn:x-arq:UnionGraph>` (#834) does not count as a dataset clause
+/// here. It is a store-mode overlay for the default graph, not a request
+/// for a dataset built from listed graphs, and `GRAPH ?g` under union mode
+/// keeps ranging over every named graph (as in ARQ's union-default-graph
+/// mode). Combined with a real `FROM`/`FROM NAMED` clause, the named
+/// graphs are restricted as usual.
+fn dataset_named_graphs(
+    dataset: &[DatasetClause],
+    datastore: &Datastore,
+) -> Option<Arc<[GraphElementId]>> {
+    let has_real_clause = dataset.iter().any(|clause| match clause {
+        DatasetClause::Named(_) => true,
+        DatasetClause::Default(gel) => !is_union_graph_iri(gel),
+    });
+    if !has_real_clause {
+        return None;
+    }
+    let mut ids: Vec<GraphElementId> = dataset
+        .iter()
+        .filter_map(|clause| match clause {
+            DatasetClause::Named(gel) => datastore.resources.resource_map.get(gel).copied(),
+            DatasetClause::Default(_) => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids.into())
+}
+
+/// The dataset clauses of a query, whatever its form.
+fn dataset_of(query: &Query) -> &[DatasetClause] {
+    match query {
+        Query::Select { dataset, .. }
+        | Query::Ask { dataset, .. }
+        | Query::Construct { dataset, .. }
+        | Query::Describe { dataset, .. } => dataset,
+    }
+}
+
+thread_local! {
+    /// The named graphs of the running query's dataset, as computed by
+    /// [`dataset_named_graphs`]; `None` = unrestricted. Installed by
+    /// [`NamedGraphsGuard`] once per query in `execute_inner`. A
+    /// thread-local rather than a field on [`ActiveGraph`] because
+    /// `GRAPH` replaces the active graph while the named-graph set stays
+    /// the same for the whole query, its subqueries and its `EXISTS`
+    /// patterns; same pattern as `CURRENT_BASE` (#346) and
+    /// `PRE_RESOLVED_SERVICES` (#744). See issue #897.
+    static DATASET_NAMED_GRAPHS: RefCell<Option<Arc<[GraphElementId]>>> =
+        const { RefCell::new(None) };
+}
+
+/// RAII guard installing a query's named-graph restriction for the
+/// lifetime of the guard, restoring the previous value when dropped
+/// (save-and-restore for the same re-entrancy reason as `BaseGuard`).
+struct NamedGraphsGuard {
+    previous: Option<Arc<[GraphElementId]>>,
+}
+
+impl NamedGraphsGuard {
+    fn install(named: Option<Arc<[GraphElementId]>>) -> Self {
+        let previous = DATASET_NAMED_GRAPHS.with(|c| c.replace(named));
+        NamedGraphsGuard { previous }
+    }
+}
+
+impl Drop for NamedGraphsGuard {
+    fn drop(&mut self) {
+        DATASET_NAMED_GRAPHS.with(|c| *c.borrow_mut() = self.previous.take());
+    }
+}
+
+/// The running query's named-graph restriction (`None` = unrestricted).
+fn current_named_graphs() -> Option<Arc<[GraphElementId]>> {
+    DATASET_NAMED_GRAPHS.with(|c| c.borrow().clone())
+}
+
+/// True if `GRAPH` may range over graph `id`: always with no dataset
+/// clause, otherwise only for the query's `FROM NAMED` graphs. See
+/// [`dataset_named_graphs`].
+fn named_graph_allowed(id: GraphElementId) -> bool {
+    DATASET_NAMED_GRAPHS.with(|c| match &*c.borrow() {
+        None => true,
+        Some(ids) => ids.binary_search(&id).is_ok(),
+    })
 }
 
 /// True if `gel` is the `urn:x-arq:UnionGraph` pseudo-graph IRI (issue

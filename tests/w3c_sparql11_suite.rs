@@ -1042,16 +1042,21 @@ fn run_eval_test(entry: &SparqlTestEntry, skip: &[&str]) -> Option<String> {
     }
 }
 
-/// Load data referenced by a query's own default-graph `FROM <relative-file>`
-/// clause(s), resolved against the query file's directory.
+/// Load data referenced by a query's own `FROM <relative-file>` /
+/// `FROM NAMED <relative-file>` clause(s), resolved against the query file's
+/// directory.
 ///
 /// Several W3C eval-test entries omit `qt:data` and expect the SPARQL
-/// processor itself to resolve `FROM` against the dataset. Best-effort: any
-/// clause that isn't a plain relative file path (e.g. an absolute
-/// `http(s)://` IRI, or one that simply doesn't resolve to a file on disk) is
-/// silently skipped rather than failing the test outright — this mirrors
-/// `dataset_active_graph`'s own silent-fallback behaviour when a `FROM` IRI
-/// isn't a known resource. See [#204](https://github.com/daghovland/rdf-datalog/issues/204).
+/// processor itself to resolve `FROM` against the dataset. Each file is
+/// loaded into a named graph whose IRI is the clause's IRI exactly as
+/// written in the query (a relative IRI is kept verbatim with no base, see
+/// #217), so the executor's §13.2 dataset handling (issue #897) finds it:
+/// the default graph is the merge of the `FROM` graphs, and a `FROM` IRI
+/// the store does not know is an empty graph. Best-effort: any clause that
+/// isn't a plain relative file path (e.g. an absolute `http(s)://` IRI, or
+/// one that simply doesn't resolve to a file on disk) is skipped rather
+/// than failing the test outright. See
+/// [#204](https://github.com/daghovland/rdf-datalog/issues/204).
 fn load_from_clause_data(ds: &mut Datastore, query_text: &str, query_path: &str) {
     let mut ctx = ParserContext {
         prefixes: HashMap::new(),
@@ -1070,13 +1075,11 @@ fn load_from_clause_data(ds: &mut Datastore, query_text: &str, query_path: &str)
         return;
     };
     for clause in dataset {
-        if let DatasetClause::Default(GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(
-            iri,
-        )))) = clause
-        {
+        let (DatasetClause::Default(gel) | DatasetClause::Named(gel)) = clause;
+        if let GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(iri))) = gel {
             let path = query_dir.join(iri);
             if path.is_file() {
-                let _ = load_file(ds, &path);
+                let _ = load_data_into_graph_named(ds, &path, iri);
             }
         }
     }
@@ -1163,7 +1166,16 @@ fn load_data_into_named_graph(ds: &mut Datastore, path: &Path) -> Result<(), Str
         .file_name()
         .and_then(|f| f.to_str())
         .ok_or_else(|| format!("cannot determine filename for {}", path.display()))?;
+    load_data_into_graph_named(ds, path, graph_name)
+}
 
+/// Load the triples of the file at `path` into the named graph with IRI
+/// `graph_name`.
+fn load_data_into_graph_named(
+    ds: &mut Datastore,
+    path: &Path,
+    graph_name: &str,
+) -> Result<(), String> {
     let mut scratch = Datastore::new(256);
     load_file(&mut scratch, path)?;
 

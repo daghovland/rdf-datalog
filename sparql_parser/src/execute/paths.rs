@@ -93,11 +93,29 @@ pub(crate) fn graph_nodes(
 /// any quads, matching the existing (non-path-pattern) `GRAPH ?g` binding
 /// behaviour in `eval_triple_pattern_core`, which likewise scans with an
 /// unconstrained graph argument.
+///
+/// Under a query with `FROM`/`FROM NAMED` clauses, only the query's
+/// `FROM NAMED` graphs are returned (issue #897, see
+/// `super::named_graph_allowed`).
 pub(crate) fn distinct_graph_ids(datastore: &Datastore) -> HashSet<GraphElementId> {
     datastore
         .quads_matching(None, None, None, None)
         .into_iter()
         .map(|q| q.triple_id)
+        .filter(|&id| named_graph_allowed(id))
+        .collect()
+}
+
+/// All distinct RDF terms appearing as a subject or object in any of the
+/// graphs `graphs` (each a [`graph_nodes`] graph argument) — the node set of
+/// their merge. See `ActiveGraph::scan`.
+fn merged_graph_nodes(
+    datastore: &Datastore,
+    graphs: &[Option<GraphElementId>],
+) -> HashSet<GraphElement> {
+    graphs
+        .iter()
+        .flat_map(|&g| graph_nodes(datastore, g))
         .collect()
 }
 
@@ -114,8 +132,8 @@ pub(crate) fn zero_hop_all_nodes(
 ) -> Vec<PartialSub> {
     let push_for_graph = |results: &mut Vec<PartialSub>,
                           graph_binding: Option<(&str, GraphElementId)>,
-                          gid: Option<GraphElementId>| {
-        for gel in graph_nodes(datastore, gid) {
+                          nodes: HashSet<GraphElement>| {
+        for gel in nodes {
             let mut new_sub = sub.clone();
             if let Some((gvar, id)) = graph_binding {
                 new_sub.insert(gvar.to_string(), PartialSubValue::Interned(id));
@@ -128,22 +146,23 @@ pub(crate) fn zero_hop_all_nodes(
 
     let mut results = Vec::new();
     match active_graph {
-        ActiveGraph::Fixed(id) => push_for_graph(&mut results, None, Some(*id)),
-        ActiveGraph::Variable(gvar) => match sub.get(gvar).and_then(|val| val.to_id(datastore)) {
-            Some(id) => push_for_graph(&mut results, None, Some(id)),
-            None => {
-                for gid in distinct_graph_ids(datastore) {
-                    push_for_graph(&mut results, Some((gvar, gid)), Some(gid));
-                }
+        ActiveGraph::Variable(gvar) if sub.get(gvar).and_then(|v| v.to_id(datastore)).is_none() => {
+            for gid in distinct_graph_ids(datastore) {
+                let nodes = graph_nodes(datastore, Some(gid));
+                push_for_graph(&mut results, Some((gvar, gid)), nodes);
             }
-        },
-        // Unconstrained scan over every graph at once (no per-graph
-        // binding, no fan-out) — same "search once, unscoped" shape as the
-        // `bgp.rs` core match. `graph_nodes(datastore, None)` already
-        // dedups via its `HashSet` return type, so no separate dedup is
-        // needed here the way `eval_triple_pattern_core` needs one for
-        // quads. See issue #834.
-        ActiveGraph::Union => push_for_graph(&mut results, None, None),
+        }
+        // Every other case binds no graph variable: the node set of the
+        // graphs `ActiveGraph::scan` covers — one graph for `Fixed`/bound
+        // `Variable`, the whole store at once for `Union` (#834), the
+        // merge of the `FROM` graphs for `Merge` (#897). The `HashSet`
+        // already dedups nodes, so no separate dedup is needed here the way
+        // `eval_triple_pattern_core` needs one for quads.
+        _ => {
+            let scan = active_graph.scan(sub, datastore);
+            let nodes = merged_graph_nodes(datastore, &scan.graphs);
+            push_for_graph(&mut results, None, nodes);
+        }
     }
     results
 }
@@ -501,13 +520,9 @@ pub(crate) fn eval_path_pattern(
         }
 
         PropertyPath::NegatedSet(excluded) => {
-            let g = match active_graph {
-                ActiveGraph::Fixed(id) => Some(*id),
-                ActiveGraph::Variable(v) => sub.get(v).and_then(|val| val.to_id(datastore)),
-                // Same unconstrained scan as `eval_triple_pattern_core`'s
-                // core match — see issue #834.
-                ActiveGraph::Union => None,
-            };
+            // Same graph scans as `eval_triple_pattern_core`'s core match —
+            // see `ActiveGraph::scan` and issues #834/#897.
+            let scan = active_graph.scan(&sub, datastore);
             let s_match = resolve_match_term(subject_term, &sub, datastore);
             let o_match = resolve_match_term(object_term, &sub, datastore);
             // See `MatchTerm`: an unsupported endpoint (e.g. a triple term)
@@ -524,15 +539,19 @@ pub(crate) fn eval_path_pattern(
                 .collect();
 
             // Same triple-level dedup rationale as `eval_triple_pattern_core`:
-            // under `Union`, the same (subject, predicate, object) triple
-            // can be scanned once per named graph that holds it. See issue
-            // #834.
+            // under `Union` or a `Merge` of several graphs, the same
+            // (subject, predicate, object) triple can be scanned once per
+            // graph that holds it. See issues #834 and #897.
             let mut seen_triples: Option<
                 HashSet<(GraphElementId, GraphElementId, GraphElementId)>,
-            > = matches!(active_graph, ActiveGraph::Union).then(HashSet::new);
+            > = scan.dedup_triples.then(HashSet::new);
 
             let mut results = Vec::new();
-            for quad in datastore.quads_matching(g, s, None, o) {
+            let quads = scan
+                .graphs
+                .iter()
+                .flat_map(|&g| datastore.quads_matching(g, s, None, o));
+            for quad in quads {
                 deadline.check()?;
                 if excluded_ids.contains(&quad.predicate) {
                     continue;
@@ -618,6 +637,34 @@ pub(crate) fn transitive_closure(
     let datastore = ctx.datastore;
     let active_graph = ctx.active_graph;
     let deadline = ctx.deadline;
+    // An unbound `GRAPH ?g`: evaluate the closure once per named graph,
+    // with `?g` bound and the active graph fixed to that graph. Without
+    // this, the BFS below would follow steps through every graph at once
+    // (a path could hop from one named graph into another) and never bind
+    // `?g` in its results. `distinct_graph_ids` limits the graphs to the
+    // query's `FROM NAMED` graphs when it has dataset clauses (#897). The
+    // both-ends-unbound branch below fans out the same way (#203); this
+    // covers the bound-endpoint branches too.
+    if let ActiveGraph::Variable(gvar) = active_graph {
+        if sub.get(gvar).and_then(|v| v.to_id(datastore)).is_none() {
+            let mut results = Vec::new();
+            for gid in distinct_graph_ids(datastore) {
+                let mut scoped_sub = sub.clone();
+                scoped_sub.insert(gvar.clone(), PartialSubValue::Interned(gid));
+                let scoped_graph = ActiveGraph::Fixed(gid);
+                results.extend(transitive_closure(
+                    subject_term,
+                    path,
+                    object_term,
+                    scoped_sub,
+                    include_zero,
+                    ctx.with_active_graph(&scoped_graph),
+                )?);
+            }
+            return Ok(results);
+        }
+    }
+
     let subject_gel = resolve_term_to_gel(subject_term, &sub, datastore);
     let object_gel = resolve_term_to_gel(object_term, &sub, datastore);
 
@@ -781,37 +828,45 @@ pub(crate) fn transitive_closure(
                 Ok(visited.into_iter().collect())
             };
 
-            // One (base_sub, resolved_active_graph, graph_id) tuple per
-            // graph to scan.
-            let graph_scopes: Vec<(PartialSub, ActiveGraph, Option<GraphElementId>)> =
+            // One (base_sub, resolved_active_graph, graphs) tuple per
+            // scope to scan; `graphs` are the `graph_nodes` arguments whose
+            // merged node set seeds that scope's BFS.
+            let graph_scopes: Vec<(PartialSub, ActiveGraph, Vec<Option<GraphElementId>>)> =
                 match active_graph {
-                    ActiveGraph::Fixed(id) => vec![(sub.clone(), active_graph.clone(), Some(*id))],
-                    ActiveGraph::Variable(v) => {
-                        match sub.get(v).and_then(|val| val.to_id(datastore)) {
-                            Some(id) => vec![(sub.clone(), active_graph.clone(), Some(id))],
-                            None => distinct_graph_ids(datastore)
-                                .into_iter()
-                                .map(|id| {
-                                    let mut s2 = sub.clone();
-                                    s2.insert(v.clone(), PartialSubValue::Interned(id));
-                                    (s2, ActiveGraph::Fixed(id), Some(id))
-                                })
-                                .collect(),
-                        }
+                    ActiveGraph::Variable(v)
+                        if sub.get(v).and_then(|val| val.to_id(datastore)).is_none() =>
+                    {
+                        distinct_graph_ids(datastore)
+                            .into_iter()
+                            .map(|id| {
+                                let mut s2 = sub.clone();
+                                s2.insert(v.clone(), PartialSubValue::Interned(id));
+                                (s2, ActiveGraph::Fixed(id), vec![Some(id)])
+                            })
+                            .collect()
                     }
                     // Unlike `Variable` with an unbound `?g` (which fans
                     // out into one scope per named graph, each binding a
-                    // different `?g`), `Union` carries no variable to
-                    // bind, so it gets exactly one scope that scans every
-                    // graph unconstrained (`gid: None`) — matching the
-                    // "search unconstrained once" shape used everywhere
-                    // else `Union` appears in this file. See issue #834.
-                    ActiveGraph::Union => vec![(sub.clone(), ActiveGraph::Union, None)],
+                    // different `?g`), every other case carries no
+                    // variable to bind, so it gets exactly one scope over
+                    // the graphs `ActiveGraph::scan` covers: one graph for
+                    // `Fixed`/bound `Variable` (none if the bound graph is
+                    // outside the query's `FROM NAMED` graphs), every graph
+                    // unconstrained for `Union` (#834), the `FROM` graphs
+                    // for `Merge` (#897).
+                    _ => {
+                        let scan = active_graph.scan(&sub, datastore);
+                        if scan.graphs.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![(sub.clone(), active_graph.clone(), scan.graphs)]
+                        }
+                    }
                 };
 
             let mut results = Vec::new();
-            for (base_sub, ag, gid) in graph_scopes {
-                let all_subjects = graph_nodes(datastore, gid);
+            for (base_sub, ag, graphs) in graph_scopes {
+                let all_subjects = merged_graph_nodes(datastore, &graphs);
                 for s_gel in all_subjects {
                     // The Cartesian-product-shaped outer loop this function
                     // description already flags as "expensive" — check here

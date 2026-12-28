@@ -443,6 +443,22 @@ fn from_named_limits_graph_variable_in_property_path() {
     assert_eq!(column(&r, "o"), strs(&["urn:b"]));
 }
 
+/// With no dataset clause, a transitive path inside an unbound `GRAPH ?g`
+/// stays within one named graph per solution and binds `?g`: it must not
+/// step from `<g1>` into `<g2>`.
+#[test]
+fn graph_variable_property_path_stays_in_one_graph() {
+    let mut ds = Datastore::new(1_000);
+    add_triple_in(&mut ds, Some("urn:g1"), "urn:a", "urn:p", "urn:b");
+    add_triple_in(&mut ds, Some("urn:g2"), "urn:b", "urn:p", "urn:c");
+    let r = run_select(
+        &ds,
+        "SELECT ?g ?o WHERE { GRAPH ?g { <urn:a> <urn:p>+ ?o } }",
+    );
+    assert_eq!(column(&r, "g"), strs(&["urn:g1"]));
+    assert_eq!(column(&r, "o"), strs(&["urn:b"]));
+}
+
 /// A subquery sees the same `FROM NAMED` restriction as the outer query.
 #[test]
 fn subquery_sees_from_named_restriction() {
