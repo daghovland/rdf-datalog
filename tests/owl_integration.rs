@@ -852,7 +852,6 @@ fn has_derived_triple(ds: &Datastore, subj: &str, pred: &str, obj: &str) -> bool
 /// `ex:c` an `ex:B`. That the untyped node is parsed as `ObjectOneOf` is
 /// checked in `rdf_owl_translator/tests/untyped_class_expressions.rs`.
 #[test]
-#[ignore = "red phase: ObjectOneOf in subclass position, #907"]
 fn untyped_one_of_in_subclass_position_types_only_its_members() {
     let ds = reason_over(
         r#"
@@ -885,7 +884,6 @@ ex:c a ex:C , owl:Thing .
 
 /// The typed form `[ a owl:Class ; owl:oneOf (...) ]` of the test above.
 #[test]
-#[ignore = "red phase: ObjectOneOf in subclass position, #907"]
 fn typed_one_of_in_subclass_position_types_only_its_members() {
     let ds = reason_over(
         r#"
@@ -916,7 +914,6 @@ ex:c a ex:C .
 /// `owl:oneOf` as a disjunct of a union in subclass position:
 /// `ObjectUnionOf(ObjectOneOf(ex:a), ex:D) ⊑ ex:B`.
 #[test]
-#[ignore = "red phase: ObjectOneOf in subclass position, #907"]
 fn one_of_inside_union_in_subclass_position_types_its_members() {
     let ds = reason_over(
         r#"

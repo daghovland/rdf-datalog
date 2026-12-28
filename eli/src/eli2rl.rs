@@ -580,6 +580,29 @@ fn get_object_has_value_normalized_rule(
     }])
 }
 
+/// `{a} ⊑ A` becomes the body-less rule `a rdf:type A.`
+///
+/// `A` is the representative of an `ObjectOneOf` in sub-concept position, so
+/// the user-visible memberships (`a rdf:type C` for each superclass `C`) are
+/// derived from this fact by the normalised `A ⊑ C` rules.
+fn get_concept_assertion_rule(
+    resources: &mut GraphElementManager,
+    individual: &Individual,
+    class: &Class,
+) -> Rule {
+    let FullIri(class_iri) = class;
+    Rule {
+        head: RuleHead::NormalHead(get_default_graph_pattern(
+            Term::Resource(individual_to_id(resources, individual)),
+            Term::Resource(
+                resources.add_node_resource(RdfResource::Iri(IriReference(RDF_TYPE.to_owned()))),
+            ),
+            Term::Resource(resources.add_node_resource(RdfResource::Iri(class_iri.clone()))),
+        )),
+        body: vec![],
+    }
+}
+
 /// Translate a single normalized ELI formula into datalog rules.
 ///
 /// Returns `None` if any sub-construct is not yet ELI-translatable — the
@@ -633,8 +656,9 @@ fn generate_axiom_rl(resources: &mut GraphElementManager, formula: &Formula) -> 
                 get_at_most_zero_normalized_rule(resources, subclass_conjunction, prop)
             }
         },
-        // TODO(#907): translate into a body-less rule; stubbed for the red phase.
-        Formula::ConceptAssertion { .. } => Some(vec![]),
+        Formula::ConceptAssertion { individual, class } => Some(vec![get_concept_assertion_rule(
+            resources, individual, class,
+        )]),
     }
 }
 
@@ -891,7 +915,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn generate_axiom_rl_concept_assertion_produces_ground_body_less_rule() {
         let mut resources = GraphElementManager::new(10);
         let formula = Formula::ConceptAssertion {

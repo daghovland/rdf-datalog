@@ -150,6 +150,9 @@ fn flatten_option_list<T>(opts: Vec<Option<T>>) -> Option<Vec<T>> {
 
 // ── Normalization ─────────────────────────────────────────────────────────────
 
+/// `∃R.C` in sub-concept position becomes `A_C ⊑ ∀R⁻.A_∃R.C`. The filler `C` occurs
+/// negatively too (it is on the left of `⊑`), so it is normalised as a sub-concept,
+/// giving `C ⊑ A_C`.
 fn sub_concept_some_values_from(
     obj_prop: &ObjectPropertyExpression,
     cls: &ClassExpression,
@@ -157,8 +160,8 @@ fn sub_concept_some_values_from(
 ) -> (Vec<ClassExpression>, Vec<ClassExpression>, Vec<Formula>) {
     let repr = concept_representative(concept);
     (
-        vec![cls.clone()],
         vec![],
+        vec![cls.clone()],
         vec![Formula::NormalizedConceptInclusion {
             subclass_conjunction: vec![concept_representative(cls)],
             superclass: NormalizedConcept::AllValuesFrom(
@@ -316,6 +319,18 @@ fn concept_negative_occurrence_normalization(concept: &ClassExpression) -> Vec<F
             log::error!("objectHasValue in negative position not yet implemented");
             (vec![], vec![], vec![])
         }
+        // `{a₁ … aₙ} ⊑ A_C` holds iff every `aᵢ` is an `A_C` (OWL 2 RL/RDF rule `cls-oo`).
+        ClassExpression::ObjectOneOf(individuals) => (
+            vec![],
+            vec![],
+            individuals
+                .iter()
+                .map(|individual| Formula::ConceptAssertion {
+                    individual: individual.clone(),
+                    class: repr.clone(),
+                })
+                .collect(),
+        ),
         _ => {
             let (pos, neg, sub_conjunctions): (_, _, Vec<Vec<Class>>) = match concept {
                 ClassExpression::ClassName(cls) => (vec![], vec![], vec![vec![cls.clone()]]),
@@ -657,7 +672,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn one_of_in_subclass_position_asserts_each_member_into_its_representative() {
         let nominal = one_of(&["a", "b"]);
         let rep = concept_representative(&nominal);
@@ -682,7 +696,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn one_of_in_subclass_position_derives_its_members_as_instances() {
         let axiom = ClassAxiom::SubClassOf(vec![], one_of(&["a", "b"]), named("B"));
         let result = materialise(
@@ -698,7 +711,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn equivalent_one_of_derives_its_members_as_instances() {
         let axiom = ClassAxiom::EquivalentClasses(vec![], vec![named("B"), one_of(&["a", "b"])]);
         let result = materialise(&axiom, &[], &[("a", "type", "B"), ("b", "type", "B")]);
@@ -706,7 +718,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn one_of_inside_union_in_subclass_position_derives_its_members_as_instances() {
         let sub = ClassExpression::ObjectUnionOf(vec![one_of(&["a"]), named("D")]);
         let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
@@ -719,7 +730,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn one_of_inside_intersection_in_subclass_position_requires_the_other_conjunct() {
         let sub = ClassExpression::ObjectIntersectionOf(vec![one_of(&["a", "b"]), named("D")]);
         let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
@@ -736,7 +746,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
     fn one_of_as_existential_filler_in_subclass_position_derives_instances() {
         // `∃p.{a} ⊑ B`: whatever has a p-edge to a is a B.
         let sub = ClassExpression::ObjectSomeValuesFrom(
