@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:914 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "eli: derive ObjectOneOf members in subclass position (cls-oo) (#907)" ;
+    bl:number 914 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:907 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr914 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:907 ;
+    prov:startedAtTime "2026-12-28T09:48:58Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T09:55:56Z"^^xsd:dateTime .
+
+session:pr914Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #907: SubClassOf(ObjectOneOf(a b), B) derived nothing, because neither eli nor owl2rl2datalog handled ObjectOneOf (OWL 2 RL/RDF rule cls-oo). The axiom already fell through eli_sub_class_extractor (ObjectOneOf is not ELI) into the Kazakov normalisation, which emits Rep(oneOf) subClassOf B and then called concept_negative_occurrence_normalization on the nominal, where it hit the unhandled-sub-concept warning. The fix adds a Formula::ConceptAssertion {individual, class} variant: a nominal in negative position yields one assertion of each member into the nominal's content-hashed representative (#887/#903), translated in eli2rl to a body-less rule with a ground head. Because the user-visible ai rdf:type B is then derived by the normalised Rep subClassOf B rule, it is intensional, matching Dag's preference that OWL-RL axioms compile into the same reasoner rather than an eager ABox pass. The same path covers EquivalentClasses (split into both directions; the X subClassOf oneOf direction is not RL and just warns), oneOf inside a union or intersection in subclass position, and oneOf as an existential filler. The existential case exposed a pre-existing polarity bug: sub_concept_some_values_from normalised the filler of an existential in sub-concept position as a super-concept (positive occurrence), so a non-ELI filler's representative was never populated; it is now normalised as a sub-concept. Known limit, filed as #915: datalog adds body-less rule facts as extensional quads with no Derivation record, so the helper triple ai rdf:type Rep is a base fact that survives rule retraction. Fixing that in the datalog crate would also turn facts in user .datalog files and shacl-compiled facts into IDB, a semantic change left for Dag to decide." ;
+    agp:decisionPoint session:pr914Decision ;
+    agp:reasoningFor ghpull:914 ;
+    prov:wasGeneratedBy session:pr914 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr914Decision a agp:Decision ;
+    agp:summaryText "Compile ObjectOneOf in the eli normalisation as body-less facts typing each member with the nominal's representative class, so the superclass memberships are derived by the existing Rep subClassOf C rules and are intensional, without changing the datalog crate." ;
+    agp:alternative "Emit ai rdf:type C facts directly, or assert them in owl2rl2datalog::abox: rejected, those become base facts that survive removal of the axiom and bypass the normalisation that already reaches unions, intersections and existentials." ;
+    agp:alternative "Make the datalog reasoner record body-less rule facts as intensional with an empty Derivation: deferred to #915, since it also changes the status of facts in user .datalog files and shacl output." .
