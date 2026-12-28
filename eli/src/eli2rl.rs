@@ -633,6 +633,8 @@ fn generate_axiom_rl(resources: &mut GraphElementManager, formula: &Formula) -> 
                 get_at_most_zero_normalized_rule(resources, subclass_conjunction, prop)
             }
         },
+        // TODO(#907): translate into a body-less rule; stubbed for the red phase.
+        Formula::ConceptAssertion { .. } => Some(vec![]),
     }
 }
 
@@ -886,6 +888,31 @@ mod tests {
         let result = generate_axiom_rl(&mut resources, &formula);
         assert!(result.is_some());
         assert_eq!(result.unwrap().len(), 1);
+    }
+
+    #[test]
+    #[ignore = "red phase: ObjectOneOf in subclass position, #907"]
+    fn generate_axiom_rl_concept_assertion_produces_ground_body_less_rule() {
+        let mut resources = GraphElementManager::new(10);
+        let formula = Formula::ConceptAssertion {
+            individual: Individual::NamedIndividual(class("https://example.org/a")),
+            class: class("https://example.org/A"),
+        };
+        let rules = generate_axiom_rl(&mut resources, &formula).expect("translatable");
+        let a = iri(&mut resources, "https://example.org/a");
+        let rdf_type = iri(&mut resources, RDF_TYPE);
+        let cls_a = iri(&mut resources, "https://example.org/A");
+        assert_eq!(
+            rules,
+            vec![Rule {
+                head: RuleHead::NormalHead(get_default_graph_pattern(
+                    Term::Resource(a),
+                    Term::Resource(rdf_type),
+                    Term::Resource(cls_a),
+                )),
+                body: vec![],
+            }]
+        );
     }
 
     #[test]
