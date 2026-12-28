@@ -899,3 +899,82 @@ ex:z a ex:C , owl:Thing .
 //
 // TestSparqlSelectExpressions / TestSparqlSubquery: SELECT expressions and
 // subqueries are not yet implemented in the SPARQL engine.
+
+// ── ELI helper classes must not be shared by unrelated expressions (#887) ────
+//
+// `eli`'s normalisation introduces a helper class for each complex class
+// expression. These tests check that two unrelated equivalence axioms with
+// equally long class names do not share helper classes, so the types of one
+// axiom do not leak into the other.
+
+/// Parse `ttl`, translate its OWL axioms to rules and materialise them.
+fn reason_over_turtle(ttl: &str) -> Datastore {
+    let mut ds = Datastore::new(10_000);
+    parse_turtle(&mut ds, ttl.as_bytes()).expect("Turtle parse should succeed");
+    let ontology_doc = rdf2owl(&mut ds).unwrap();
+    let rules = owl2datalog(&mut ds.resources, &ontology_doc.ontology);
+    evaluate_rules(rules, &mut ds).unwrap();
+    ds
+}
+
+/// The `:Cat`/`:Car` ontology from #887, with the second intersection's named
+/// member given as `toy_member`.
+fn cat_car_ontology(toy_member: &str) -> String {
+    format!(
+        r#"@prefix : <http://ex.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+:o a owl:Ontology . :eats a owl:ObjectProperty . :uses a owl:ObjectProperty .
+:Cat a owl:Class . :Pet a owl:Class . :Fish a owl:Class .
+:Car a owl:Class . :{toy_member} a owl:Class . :Fuel a owl:Class .
+:Cat owl:equivalentClass [ a owl:Class ; owl:intersectionOf ( :Pet [ a owl:Restriction ; owl:onProperty :eats ; owl:someValuesFrom :Fish ] ) ] .
+:Car owl:equivalentClass [ a owl:Class ; owl:intersectionOf ( :{toy_member} [ a owl:Restriction ; owl:onProperty :uses ; owl:someValuesFrom :Fuel ] ) ] .
+:tom a :Cat .
+"#
+    )
+}
+
+#[test]
+fn unrelated_equivalences_do_not_share_helper_classes() {
+    let ds = reason_over_turtle(&cat_car_ontology("Toy"));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Cat"
+    ));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Pet"
+    ));
+    assert!(
+        !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Toy"),
+        "tom must not be a Toy: the Car axiom is unrelated to Cat"
+    );
+    assert!(
+        !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Car"),
+        "tom must not be a Car"
+    );
+}
+
+#[test]
+fn equal_length_named_classes_do_not_share_helper_classes() {
+    // `:Vehicle` has a different length than `:Pet`, but `:Cat` and `:Car`
+    // still have equally long names.
+    let ds = reason_over_turtle(&cat_car_ontology("Vehicle"));
+    assert!(has_triple(
+        &ds,
+        "http://ex.org/tom",
+        RDF_TYPE,
+        "http://ex.org/Pet"
+    ));
+    assert!(
+        !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Vehicle"),
+        "tom must not be a Vehicle: the Car axiom is unrelated to Cat"
+    );
+    assert!(
+        !has_triple(&ds, "http://ex.org/tom", RDF_TYPE, "http://ex.org/Car"),
+        "tom must not be a Car"
+    );
+}

@@ -14,14 +14,47 @@ Contact: hovlanddag@gmail.com
 use crate::axioms::{ComplexConcept, Formula, NormalizedConcept};
 use ingress::IriReference;
 use owl_ontology::{Class, ClassAxiom, ClassExpression, FullIri, ObjectPropertyExpression};
+use sha2::{Digest, Sha256};
 
-/// Build a synthetic IRI to represent a complex concept (A_C in the paper).
+/// The class that represents `concept` in the normalised formulas (A_C in the paper).
+///
+/// A named class represents itself. Any other expression gets a helper class whose IRI
+/// ends in the first 128 bits of the SHA-256 digest of the expression's derived `Debug`
+/// form, so equal expressions share one helper class, also across axioms, and different
+/// expressions get different ones ([#887](https://github.com/daghovland/rdf-datalog/issues/887)).
+/// The derived `Debug` form quotes every IRI, so it is distinct for distinct expressions.
+/// The IRI is the same on every run for the same input; expressions that contain
+/// anonymous classes or individuals depend on their parse-order ids.
 fn concept_representative(concept: &ClassExpression) -> Class {
-    let hash = format!("{:?}", concept).len(); // stable enough for a representative IRI
-    FullIri(IriReference(format!(
-        "https://github.org/daghovland/DagSemTools/ConceptRepresentative/{}",
-        hash
-    )))
+    match concept {
+        ClassExpression::ClassName(cls) => cls.clone(),
+        _ => {
+            let digest = Sha256::digest(format!("{concept:?}").as_bytes());
+            let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+            FullIri(IriReference(format!(
+                "https://github.org/daghovland/DagSemTools/ConceptRepresentative/{hex}"
+            )))
+        }
+    }
+}
+
+/// True for `A₁ ⊓ … ⊓ Aₙ ⊑ Aᵢ` where every `Aⱼ` is a named class. Such a formula becomes
+/// `(X rdf:type Aᵢ) :- (X rdf:type A₁), …, (X rdf:type Aₙ)`, one variable throughout, so
+/// the head atom is identical to a body atom and the rule can only re-derive a fact that
+/// already holds. Normalising an axiom that mentions a named class yields such formulas
+/// (e.g. `Pet ⊑ Pet`), since a named class is its own representative.
+///
+/// This is not a filter on recursion. A recursive formula, whose head class reappears in
+/// the body at a different variable (`∃partOf.Car ⊑ Car`, `Car ⊑ ∀hasPart.Car`), is a
+/// different formula shape and is kept.
+fn is_tautology(formula: &Formula) -> bool {
+    matches!(
+        formula,
+        Formula::NormalizedConceptInclusion {
+            subclass_conjunction,
+            superclass: NormalizedConcept::AtomicNamedConcept(sup),
+        } if subclass_conjunction.contains(sup)
+    )
 }
 
 /// Try to extract a `ComplexConcept` from a class expression in sub-concept position.
@@ -387,7 +420,11 @@ pub fn eli_axiom_extractor(axiom: &ClassAxiom) -> Option<Vec<Formula>> {
                         superclass_conjunction: sup_e,
                     }])
                 }
-                _ => Some(sub_class_axiom_normalization(axiom)),
+                _ => {
+                    let mut formulas = sub_class_axiom_normalization(axiom);
+                    formulas.retain(|f| !is_tautology(f));
+                    Some(formulas)
+                }
             }
         }
         ClassAxiom::EquivalentClasses(_, classes) => {
@@ -433,5 +470,132 @@ pub fn eli_axiom_extractor(axiom: &ClassAxiom) -> Option<Vec<Formula>> {
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn iri(s: &str) -> FullIri {
+        FullIri(IriReference(format!("http://ex.org/{s}")))
+    }
+
+    fn named(s: &str) -> ClassExpression {
+        ClassExpression::ClassName(iri(s))
+    }
+
+    fn some(prop: &str, filler: &str) -> ClassExpression {
+        ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri(prop)),
+            Box::new(named(filler)),
+        )
+    }
+
+    #[test]
+    fn different_expressions_of_equal_debug_length_get_different_representatives() {
+        let a = some("eats", "Fish");
+        let b = some("uses", "Fuel");
+        assert_eq!(format!("{a:?}").len(), format!("{b:?}").len());
+        assert_ne!(concept_representative(&a), concept_representative(&b));
+
+        let cat = named("Cat");
+        let car = named("Car");
+        assert_ne!(concept_representative(&cat), concept_representative(&car));
+    }
+
+    #[test]
+    fn equal_expressions_get_the_same_representative() {
+        let a = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        let b = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        assert_eq!(concept_representative(&a), concept_representative(&b));
+    }
+
+    #[test]
+    fn named_class_is_its_own_representative() {
+        assert_eq!(concept_representative(&named("Cat")), iri("Cat"));
+    }
+
+    #[test]
+    fn normalisation_drops_tautologies_from_named_class_representatives() {
+        // `Cat ⊑ Pet ⊓ ∃eats.Fish` takes the normalised path. With named classes as their
+        // own representatives, it would otherwise yield `Cat ⊑ Cat` and `Pet ⊑ Pet`.
+        let sup = ClassExpression::ObjectIntersectionOf(vec![named("Pet"), some("eats", "Fish")]);
+        let axiom = ClassAxiom::SubClassOf(vec![], named("Cat"), sup);
+        let formulas = eli_axiom_extractor(&axiom).expect("an ELI axiom");
+        assert!(!formulas.is_empty());
+        assert!(
+            !formulas.iter().any(is_tautology),
+            "tautologies left in {formulas:?}"
+        );
+    }
+
+    /// Materialises `axiom`'s rules over `edges` (subject, property, object local names)
+    /// plus `c0 rdf:type Car`, and reports whether `c2 rdf:type Car` was derived.
+    fn derives_c2_is_car(axiom: &ClassAxiom, edges: &[(&str, &str, &str)]) -> bool {
+        use dag_rdf::ingress::Triple;
+        use ingress::RdfResource;
+        let mut ds = dag_rdf::Datastore::new(100);
+        let rules = crate::owl2datalog(&mut ds.resources, axiom).expect("an ELI axiom");
+        let id = |ds: &mut dag_rdf::Datastore, name: &str| {
+            let full = if name.starts_with("http") {
+                name.to_owned()
+            } else {
+                format!("http://ex.org/{name}")
+            };
+            ds.resources
+                .add_node_resource(RdfResource::Iri(IriReference(full)))
+        };
+        let rdf_type = id(&mut ds, ingress::RDF_TYPE);
+        let car = id(&mut ds, "Car");
+        let c0 = id(&mut ds, "c0");
+        ds.add_triple(Triple {
+            subject: c0,
+            predicate: rdf_type,
+            obj: car,
+        });
+        for (s, p, o) in edges {
+            let (s, p, o) = (id(&mut ds, s), id(&mut ds, p), id(&mut ds, o));
+            ds.add_triple(Triple {
+                subject: s,
+                predicate: p,
+                obj: o,
+            });
+        }
+        datalog::reasoner::evaluate_rules(rules, &mut ds).expect("materialisation");
+        let c2 = id(&mut ds, "c2");
+        ds.contains_triple(&Triple {
+            subject: c2,
+            predicate: rdf_type,
+            obj: car,
+        })
+    }
+
+    #[test]
+    fn recursive_existential_axiom_is_not_dropped_as_tautology() {
+        // `∃partOf.Car ⊑ Car` becomes `Car(X) :- partOf(X, Y), Car(Y)`. The head class is in
+        // the body, but at another variable: recursion, not a tautology. `c2` is a Car only
+        // after two applications of the rule.
+        let axiom = ClassAxiom::SubClassOf(vec![], some("partOf", "Car"), named("Car"));
+        assert!(derives_c2_is_car(
+            &axiom,
+            &[("c1", "partOf", "c0"), ("c2", "partOf", "c1")]
+        ));
+    }
+
+    #[test]
+    fn recursive_universal_axiom_is_not_dropped_as_tautology() {
+        // `Car ⊑ ∀hasPart.Car` takes the normalised path, where the tautology filter runs.
+        // Its rules recurse through the representative of `∀hasPart.Car`; `c2` is a Car only
+        // after two rounds.
+        let sup = ClassExpression::ObjectAllValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("hasPart")),
+            Box::new(named("Car")),
+        );
+        let axiom = ClassAxiom::SubClassOf(vec![], named("Car"), sup);
+        assert!(derives_c2_is_car(
+            &axiom,
+            &[("c0", "hasPart", "c1"), ("c1", "hasPart", "c2")]
+        ));
     }
 }
