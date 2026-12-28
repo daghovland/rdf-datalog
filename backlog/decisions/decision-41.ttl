@@ -19,7 +19,7 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:41 a bl:Decision ;
     bl:decisionNumber 41 ;
-    bl:decisionText "SERVICE clauses follow SPARQL 1.1 Federated Query (W3C Recommendation, 21 March 2013); remote calls are made only under NetworkPolicy::Allow." ;
+    bl:decisionText "SERVICE clauses are parsed by SPARQL 1.1 Federated Query (W3C Recommendation, 21 March 2013); remote execution is not implemented: under NetworkPolicy::Ignore a SERVICE returns no results, otherwise a non-SILENT SERVICE is an error." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
     rdfs:seeAlso <https://www.w3.org/TR/2013/REC-sparql11-federated-query-20130321/> ;
