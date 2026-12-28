@@ -1,0 +1,30 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:911 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_endpoint: compaction writes base facts only (#904)" ;
+    bl:number 911 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:904 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr911 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:904 ;
+    prov:startedAtTime "2026-12-28T09:43:05Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T09:49:22Z"^^xsd:dateTime .
+
+session:pr911Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #904, filed during PR #902, found that QuadChangelog::compact_multi rewrote the log with one InsertQuad per quad from get_all_quads, which includes quads the reasoner derived. After a restart those replayed as base facts, so deleting the fact they came from, or replacing the ruleset, no longer removed them. That breaks decision 11: deletion and the changelog act on base facts only, and replay reasons afterwards. The fix writes QuadTable::extensional_quads() instead. Replay already rebuilds the closure from the base quads and the ruleset entries compaction keeps. A quad that is both base and derived stays extensional, so it is kept. The Azure blob snapshot needed no change of its own: it uploads the file compact_multi just wrote. No other path serialises the store as a log to replay. The eager CLEAR/DROP Datastore clone in sparql_update is an in-memory rollback snapshot, and GSP GET is an export. Named graphs need nothing extra: the log has no graph-creation entry, so a graph exists only through its quads before and after compaction. A graph that holds only derived quads is re-derived on replay. Tests written first: three integration tests restart a persistent server after compaction (delete the base fact, then the derived quad is gone; a ruleset replace drops the old derivation; base facts in the default and a named graph survive, and entries_after counts only base quads plus the ruleset entry), and a unit test checks compact_multi directly. All four failed before the fix. A probe found that body-less rule facts are added with add_quad, so they count as base facts and outlive a ruleset replace even without compaction. That is a datalog-level question, filed as #913 rather than fixed here." ;
+    agp:abstractText "Compaction writes extensional quads only, so derived quads are re-derived on replay instead of coming back as base facts." ;
+    agp:reasoningFor ghpull:911 ;
+    prov:wasGeneratedBy session:pr911 ;
+    prov:wasAttributedTo session:claudeOpus55 .

@@ -37,8 +37,10 @@ Contact: hovlanddag@gmail.com
 //!
 //! ### Compaction note
 //!
-//! The log grows unbounded in this first implementation.  Checkpoint / snapshot
-//! compaction (replace the log with a full-dataset snapshot) is a follow-up.
+//! `POST /$/compact` ([`QuadChangelog::compact_multi`]) replaces the log with
+//! one `InsertQuad` per live base (extensional) quad, plus the dataset and
+//! ruleset entries. Derived quads are left out: replay re-derives them (see
+//! [#904](https://github.com/daghovland/rdf-datalog/issues/904)).
 
 use dag_rdf::{
     Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
@@ -446,8 +448,9 @@ impl QuadChangelog {
 
     // ── Compaction ────────────────────────────────────────────────────────────
 
-    /// Atomically rewrite the log to contain only the current live quads for
-    /// every dataset passed in `datasets` (name, its `Datastore`), plus every
+    /// Atomically rewrite the log to contain only the current live base
+    /// (extensional) quads for every dataset passed in `datasets` (name, its
+    /// `Datastore`), plus every
     /// preserved ruleset-mutation entry still relevant to one of those
     /// datasets.
     ///
@@ -486,7 +489,12 @@ impl QuadChangelog {
                     name: (*name).to_string(),
                 });
             }
-            for quad in ds.named_graphs.get_all_quads() {
+            // Base (extensional) quads only (#904, decision 11): a derived
+            // quad written here would replay as a base fact, so deleting
+            // what it was derived from, or changing the ruleset, would no
+            // longer remove it. Replay re-derives the closure from the
+            // base quads and the ruleset entries kept below.
+            for quad in ds.named_graphs.extensional_quads() {
                 new_entries.push(insert_quad_entry(name, ds, quad));
             }
         }
@@ -1454,5 +1462,49 @@ mod tests {
 
         let replayed_empty = cl.replay_dataset("empty1").unwrap();
         assert_eq!(replayed_empty.named_graphs.get_all_quads().count(), 0);
+    }
+
+    /// Compaction writes base (extensional) quads only: a reasoner-derived
+    /// quad must not come back from replay as a base fact. See
+    /// [#904](https://github.com/daghovland/rdf-datalog/issues/904).
+    #[test]
+    fn compact_multi_skips_derived_quads() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.redb");
+
+        let mut store = Datastore::new(64);
+        let s = store.add_resource(iri("http://example.org/s"));
+        let p = store.add_resource(iri("http://example.org/p"));
+        let base_o = store.add_resource(lit("base"));
+        let derived_o = store.add_resource(lit("derived"));
+        let base = dag_rdf::ingress::Quad {
+            triple_id: DEFAULT_GRAPH_ELEMENT_ID,
+            subject: s,
+            predicate: p,
+            obj: base_o,
+        };
+        let derived = dag_rdf::ingress::Quad {
+            obj: derived_o,
+            ..base
+        };
+        store.named_graphs.add_quad(base);
+        store.named_graphs.add_intensional_quad(derived);
+
+        {
+            let mut cl = QuadChangelog::open(&db_path).unwrap();
+            let (_, after) = cl.compact_multi(&[("ds", &store)]).unwrap();
+            assert_eq!(after, 1, "only the base quad may be written");
+        }
+
+        let cl = QuadChangelog::open(&db_path).unwrap();
+        let mut replayed = Datastore::new(64);
+        cl.replay_into(&mut replayed).unwrap();
+        let all: Vec<_> = replayed.named_graphs.get_all_quads().collect();
+        assert_eq!(all.len(), 1, "derived quad must not be replayed");
+        assert_eq!(
+            replayed.resources.get_graph_element(all[0].obj),
+            &lit("base"),
+            "the surviving quad must be the base fact"
+        );
     }
 }
