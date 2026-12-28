@@ -120,7 +120,9 @@ pub(crate) fn extensional_graph_quads(
 /// a delete re-adds the quad as a base fact.
 ///
 /// On success, `store` reflects the delta as applied by `reasoner` (matching
-/// the existing call sites' behaviour). On a genuine contradiction, the delta
+/// the existing call sites' behaviour), and `store.generation` has been
+/// bumped if the delta was non-empty, so callers need no bump of their own
+/// ([#899](https://github.com/daghovland/rdf-datalog/issues/899)). On a genuine contradiction, the delta
 /// is rolled back, the derived closure is rebuilt from the surviving base
 /// facts, and `Err(DeltaError::Contradiction)` is returned — suitable for a
 /// 409 Conflict response, mirroring the existing `owl:Nothing`
@@ -177,6 +179,17 @@ pub fn apply_reasoner_delta(
             )));
         }
         return Err(DeltaError::Contradiction(msg));
+    }
+
+    // The reasoner changes quads at the `QuadTable` level, which skips the
+    // generation bump in `Datastore::add_quad`/`remove_quad`. Bump here, so
+    // that no caller can forget it: a missed bump lets a stale If-Match
+    // ETag through and lets a transaction begun before this write commit
+    // over it (#899). An empty delta changes nothing and does not bump. The
+    // rollback above needs no extra bump: its `add_quad`/`remove_quad`
+    // calls already bump, so generations only ever move forward.
+    if !net_deletes.is_empty() || !net_inserts.is_empty() {
+        store.generation += 1;
     }
 
     Ok(())
