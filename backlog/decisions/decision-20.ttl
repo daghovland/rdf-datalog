@@ -19,8 +19,8 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:20 a bl:Decision ;
     bl:decisionNumber 20 ;
-    bl:decisionText "Graph Store requests follow the SPARQL 1.1 Graph Store HTTP Protocol, a W3C Recommendation." ;
+    bl:decisionText "Graph Store requests follow the SPARQL 1.1 Graph Store HTTP Protocol (W3C Recommendation, 21 March 2013)." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/sparql11-http-rdf-update/> ;
+    rdfs:seeAlso <https://www.w3.org/TR/2013/REC-sparql11-http-rdf-update-20130321/> ;
     bl:decisionRelatesTo ghissues:776 .

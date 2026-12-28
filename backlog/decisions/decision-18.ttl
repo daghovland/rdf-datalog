@@ -19,8 +19,9 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:18 a bl:Decision ;
     bl:decisionNumber 18 ;
-    bl:decisionText "SPARQL Update follows SPARQL 1.1 Update, a W3C Recommendation." ;
+    bl:decisionText "SPARQL Update follows SPARQL 1.1 Update (Recommendation, 21 March 2013) and the SPARQL 1.2 Update draft (Working Draft, 22 December 2026)." ;
+    bl:decisionRationale "The 1.2 editions are W3C drafts; the linked draft is the one current when this was decided. Moving to a later draft, or to the Recommendation, is a superseding decision." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/sparql11-update/> ;
+    rdfs:seeAlso <https://www.w3.org/TR/2013/REC-sparql11-update-20130321/>, <https://www.w3.org/TR/2026/WD-sparql12-update-20261222/> ;
     bl:decisionRelatesTo ghissues:898 .

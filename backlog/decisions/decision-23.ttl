@@ -18,7 +18,7 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:23 a bl:Decision ;
     bl:decisionNumber 23 ;
-    bl:decisionText "SHACL validation follows SHACL 1.0, a W3C Recommendation: SHACL Core and SHACL-SPARQL; SHACL Advanced Features and the SHACL 1.2 drafts are not targeted." ;
+    bl:decisionText "SHACL validation follows SHACL 1.0 (W3C Recommendation, 20 July 2017): SHACL Core and SHACL-SPARQL. SHACL Advanced Features and the SHACL 1.2 drafts are not implemented." ;
     bl:decisionRationale "Conformance is checked by tests/w3c_shacl_suite.rs." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;

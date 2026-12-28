@@ -18,7 +18,7 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:16 a bl:Decision ;
     bl:decisionNumber 16 ;
-    bl:decisionText "JSON-LD is parsed and serialised by JSON-LD 1.1, a W3C Recommendation." ;
+    bl:decisionText "JSON-LD is parsed and serialised by JSON-LD 1.1 (W3C Recommendation, 16 July 2020)." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/json-ld11/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2020/REC-json-ld11-20200716/> .

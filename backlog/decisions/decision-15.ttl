@@ -19,9 +19,9 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:15 a bl:Decision ;
     bl:decisionNumber 15 ;
-    bl:decisionText "Turtle, TriG, N-Triples, N-Quads and RDF/XML are parsed and written by their RDF 1.2 specifications, through oxttl and oxrdfxml with the rdf-12 feature." ;
-    bl:decisionRationale "Conformance is checked by tests/w3c_rdf_conformance.rs (the RDF 1.1 suites) and tests/w3c_rdf12_conformance.rs (the RDF 1.2 suites)." ;
+    bl:decisionText "Turtle, TriG, N-Triples, N-Quads and RDF/XML follow both their RDF 1.1 Recommendations (25 February 2014) and their RDF 1.2 drafts (linked), through oxttl and oxrdfxml with the rdf-12 feature." ;
+    bl:decisionRationale "The 1.2 editions are W3C drafts; the linked draft is the one current when this was decided. Moving to a later draft, or to the Recommendation, is a superseding decision. Checked by tests/w3c_rdf_conformance.rs and tests/w3c_rdf12_conformance.rs." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/rdf12-turtle/>, <https://www.w3.org/TR/rdf12-trig/>, <https://www.w3.org/TR/rdf12-n-triples/>, <https://www.w3.org/TR/rdf12-n-quads/>, <https://www.w3.org/TR/rdf12-xml/> ;
+    rdfs:seeAlso <https://www.w3.org/TR/2014/REC-turtle-20140225/>, <https://www.w3.org/TR/2014/REC-trig-20140225/>, <https://www.w3.org/TR/2014/REC-n-triples-20140225/>, <https://www.w3.org/TR/2014/REC-n-quads-20140225/>, <https://www.w3.org/TR/2014/REC-rdf-syntax-grammar-20140225/>, <https://www.w3.org/TR/2026/WD-rdf12-turtle-20261218/>, <https://www.w3.org/TR/2026/WD-rdf12-trig-20261126/>, <https://www.w3.org/TR/2026/CR-rdf12-n-triples-20261222/>, <https://www.w3.org/TR/2026/WD-rdf12-n-quads-20261218/>, <https://www.w3.org/TR/2026/WD-rdf12-xml-20261210/> ;
     bl:decisionRelatesTo ghissues:149 .

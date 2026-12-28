@@ -18,7 +18,8 @@ session:claudeOpus55 a prov:SoftwareAgent ;
 
 decision:22 a bl:Decision ;
     bl:decisionNumber 22 ;
-    bl:decisionText "Query results are written in the SPARQL 1.1 Query Results JSON, XML and CSV/TSV formats, with the SPARQL 1.2 encoding of triple terms." ;
+    bl:decisionText "Query results follow the SPARQL 1.1 JSON, XML and CSV/TSV results formats (Recommendations, 21 March 2013) and the SPARQL 1.2 JSON and XML results drafts, for triple terms." ;
+    bl:decisionRationale "The 1.2 editions are W3C drafts; the linked draft is the one current when this was decided. Moving to a later draft, or to the Recommendation, is a superseding decision." ;
     bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus55 ;
-    rdfs:seeAlso <https://www.w3.org/TR/sparql11-results-json/>, <https://www.w3.org/TR/2013/REC-rdf-sparql-XMLres-20130321/>, <https://www.w3.org/TR/sparql11-results-csv-tsv/>, <https://www.w3.org/TR/sparql12-results-json/>, <https://www.w3.org/TR/sparql12-results-xml/> .
+    rdfs:seeAlso <https://www.w3.org/TR/2013/REC-sparql11-results-json-20130321/>, <https://www.w3.org/TR/2013/REC-rdf-sparql-XMLres-20130321/>, <https://www.w3.org/TR/2013/REC-sparql11-results-csv-tsv-20130321/>, <https://www.w3.org/TR/2026/WD-sparql12-results-json-20261217/>, <https://www.w3.org/TR/2026/WD-sparql12-results-xml-20261210/> .
