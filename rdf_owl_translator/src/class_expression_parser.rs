@@ -681,7 +681,25 @@ fn collect_anon_class_exprs(
             .filter(|tr| is_owl_axiom_predicate(tr.predicate, ids))
             .collect();
 
+        // A typed restriction node may also be `a owl:Class` (e.g. after
+        // RDFS materialisation); with no class constructor it is skipped
+        // below and built as a restriction. With one, it is both.
+        let has_restriction_property = triples.iter().any(|tr| {
+            tr.predicate == ids.owl_on_property_id || tr.predicate == ids.owl_on_properties_id
+        });
         let defining_tr = match defining.as_slice() {
+            [_] if has_restriction_property => {
+                let node = datastore.resources.get_graph_element(subj);
+                errors.insert(
+                    subj,
+                    TranslatorError::MalformedClassExpression(format!(
+                        "owl:Class blank node {node:?} has both a class constructor \
+                         (owl:intersectionOf/unionOf/complementOf/oneOf) and owl:onProperty, \
+                         so it is neither a class expression nor a restriction"
+                    )),
+                );
+                continue;
+            }
             [tr] => *tr,
             [] => {
                 log::warn!(
@@ -916,7 +934,8 @@ fn restriction_expr(
 /// restriction, or `None` if they do (or are merely incomplete, which
 /// [`build_restriction`] handles).
 ///
-/// A restriction has one property (`owl:onProperty` or `owl:onProperties`),
+/// A restriction has no class constructor, one property (`owl:onProperty` or
+/// `owl:onProperties`),
 /// one restriction predicate (`owl:someValuesFrom`, `owl:allValuesFrom`,
 /// `owl:hasValue`, `owl:hasSelf` or one of the six cardinalities) and, only
 /// with a qualified cardinality, one `owl:onClass` or `owl:onDataRange`
@@ -948,7 +967,17 @@ fn restriction_shape_error(ids: &WellKnownIds, triples: &[Triple]) -> Option<Str
     let properties = count(&[ids.owl_on_property_id, ids.owl_on_properties_id]);
     let restriction_preds = count(&qualified) + count(&unqualified);
     let fillers = count(&[ids.owl_on_class_id, ids.owl_on_data_range_id]);
-    if properties > 1 {
+    let constructors = triples
+        .iter()
+        .filter(|tr| is_owl_axiom_predicate(tr.predicate, ids))
+        .count();
+    if constructors > 0 {
+        Some(
+            "has a class constructor (owl:intersectionOf/unionOf/complementOf/oneOf) \
+             as well"
+                .to_string(),
+        )
+    } else if properties > 1 {
         Some(format!(
             "has {properties} owl:onProperty/owl:onProperties triples"
         ))

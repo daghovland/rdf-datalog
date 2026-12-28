@@ -15,6 +15,11 @@ Contact: hovlanddag@gmail.com
 //! identify the construct is parsed as that construct. Anything else used
 //! as a class is rejected with
 //! [`TranslatorError::MalformedClassExpression`].
+//!
+//! Typed or not, a node whose triples define more than one construct (two
+//! class constructors, two restriction predicates, a constructor and a
+//! restriction) is rejected the same way
+//! ([#909](https://github.com/daghovland/rdf-datalog/issues/909)).
 
 use dag_rdf::{Datastore, IriReference};
 use owl_ontology::{
@@ -292,6 +297,72 @@ fn typed_class_with_two_class_constructors_nested_in_union_is_rejected() {
                  rdfs:subClassOf :B .",
         ),
         "owl:Class with two constructors nested in a typed owl:unionOf",
+    );
+}
+
+#[test]
+fn typed_class_with_two_class_constructors_in_disjoint_with_is_rejected() {
+    assert_malformed(
+        translate(
+            ":A owl:disjointWith
+                 [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+        ),
+        "owl:Class with two constructors as an owl:disjointWith object",
+    );
+}
+
+#[test]
+fn typed_class_with_two_class_constructors_as_domain_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty ;
+                rdfs:domain [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+        ),
+        "owl:Class with two constructors as an rdfs:domain",
+    );
+}
+
+#[test]
+fn typed_class_with_class_constructor_and_restriction_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:onProperty :p ; owl:someValuesFrom :E ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Class with both owl:unionOf and owl:onProperty",
+    );
+}
+
+#[test]
+fn restriction_with_class_constructor_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :E ;
+               owl:unionOf ( :C :D ) ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with an owl:unionOf",
+    );
+}
+
+/// A restriction node that is also typed `owl:Class` (as after RDFS
+/// materialisation, `owl:Restriction rdfs:subClassOf owl:Class`) but has no
+/// class constructor is still a plain restriction.
+#[test]
+fn restriction_also_typed_class_is_accepted() {
+    let axioms = translate(
+        ":p a owl:ObjectProperty .
+         [ a owl:Restriction , owl:Class ; owl:onProperty :p ; owl:someValuesFrom :C ]
+             rdfs:subClassOf :B .",
+    )
+    .unwrap();
+    assert_eq!(
+        subclasses_of_b(&axioms),
+        vec![&ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(named("p")),
+            Box::new(class("C")),
+        )]
     );
 }
 
