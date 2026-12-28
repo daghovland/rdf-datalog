@@ -316,7 +316,8 @@ fn concept_negative_occurrence_normalization(concept: &ClassExpression) -> Vec<F
             }],
         ),
         ClassExpression::ObjectHasValue(_, _) => {
-            log::error!("objectHasValue in negative position not yet implemented");
+            // https://github.com/daghovland/rdf-datalog/issues/917
+            log::error!("objectHasValue in negative position not yet implemented (#917)");
             (vec![], vec![], vec![])
         }
         // `{a₁ … aₙ} ⊑ A_C` holds iff every `aᵢ` is an `A_C` (OWL 2 RL/RDF rule `cls-oo`).
@@ -743,6 +744,35 @@ mod tests {
             vec![None, Some(false), None],
             "only b is both in the nominal and a D"
         );
+    }
+
+    #[test]
+    fn complex_existential_filler_in_subclass_position_is_normalised_as_a_sub_concept() {
+        // `∃p.(A ⊓ B) ⊑ ∀q.C` takes the normalised path. The filler `A ⊓ B` occurs
+        // negatively, so its instances must populate its representative.
+        let sub = ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("p")),
+            Box::new(ClassExpression::ObjectIntersectionOf(vec![
+                named("A"),
+                named("B"),
+            ])),
+        );
+        let sup = ClassExpression::ObjectAllValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("q")),
+            Box::new(named("C")),
+        );
+        let axiom = ClassAxiom::SubClassOf(vec![], sub, sup);
+        let result = materialise(
+            &axiom,
+            &[
+                ("x", "p", "y"),
+                ("y", "type", "A"),
+                ("y", "type", "B"),
+                ("x", "q", "z"),
+            ],
+            &[("z", "type", "C")],
+        );
+        assert_eq!(result, vec![Some(false)]);
     }
 
     #[test]
