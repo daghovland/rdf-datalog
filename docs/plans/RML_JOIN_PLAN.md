@@ -33,7 +33,7 @@ and FunctionMap/FNML).
 
 ## Spec references
 
-- RML 1.0 §Join — <https://www.w3.org/TR/rml/>
+- RML 1.0 §Join — <https://w3id.org/rml/core/spec>
 - R2RML §10 Join (RML inherits join semantics from R2RML's `rr:RefObjectMap`,
   `rr:joinCondition`, `rr:child`, `rr:parent`) — <https://www.w3.org/TR/r2rml/#joins>
 - W3C RML test cases — <https://github.com/kg-construct/rml-test-cases>

@@ -25,7 +25,7 @@ formulation.
 
 ### Spec reference
 
-- RML 1.0 §LogicalSource — <https://www.w3.org/TR/rml/#logical-source>
+- RML 1.0 §LogicalSource — <https://w3id.org/rml/io/spec>
 - JSONPath (RFC 9535) — <https://www.rfc-editor.org/rfc/rfc9535>
 - `rml:referenceFormulation ql:JSONPath` — Dimou-lab extension, widely used
 

@@ -139,7 +139,7 @@ organised by spec section, and the [W3C SPARQL 1.1 conformance suite](tests/w3c_
 
 ## RML: mapping CSV, JSON, and XML to RDF
 
-The `rml` crate implements [RML 1.0](https://www.w3.org/TR/rml/) mapping documents: a
+The `rml` crate implements [RML-Core](https://w3id.org/rml/core/spec) mapping documents: a
 mapping file declares how CSV columns, JSON fields, or XML elements become RDF triples.
 Mapped triples land in the same `Datastore` as any other loaded data, so they're
 immediately queryable and reasoning-ready. See the

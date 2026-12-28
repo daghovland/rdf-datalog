@@ -15,7 +15,7 @@ same `apply_rml_mapping` API already used for CSV and JSON.
 
 ## Spec references
 
-- RML 1.0 §LogicalSource — <https://www.w3.org/TR/rml/#logical-source>
+- RML 1.0 §LogicalSource — <https://w3id.org/rml/io/spec>
 - XPath 1.0 (W3C) — <https://www.w3.org/TR/xpath/>
 - `rml:XPath` — reference formulation IRI: `http://w3id.org/rml/XPath`
 - `ql:XPath` (`http://semweb.mmlab.be/ns/ql#XPath`) — Dimou-lab namespace, treated

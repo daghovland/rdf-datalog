@@ -114,6 +114,16 @@ All code changes (bug fixes, features) follow this workflow:
    cargo test --workspace
    ```
 6. **Commit, push, open a PR** with `Closes #<issue>` in the body (so the merge auto-closes the issue) and the `## Prior provenance checked` section from step 2b (required for implementation PRs — see that step for the exact format). If the PR was opened early as a draft (see above), finalize the body now (replace any placeholder text) and run `gh pr ready <N>` once CI is green — don't just leave stale "not ready" prose in a non-draft PR. Then set the issue to `Review`. Your job ends there: never merge (see [Issue Status workflow](#issue-status-workflow)).
+6a. **Every PR states the decisions it rests on**, in a `## Decisions` section of its body. Unlike provenance, this applies to every PR: implementation, documentation, workflow and tests alike. Use one or both of these lines:
+   ```
+   guided-by: decision:11[, decision:N ...]
+   adds: decision:N (one-line summary)[, ...]
+   ```
+   or, when no decision applies (a dependency bump, a typo fix):
+   ```
+   decisions: none — <reason>
+   ```
+   If a PR makes a choice that a later agent could reasonably make differently, the same PR adds a decision file for it (see step 2b for the format). Examples: behaviour a specification leaves open or that departs from one (decision 13), a repo-wide invariant, or a trade-off between named alternatives. Choices that only matter inside the PR stay `agp:decisionPoint`s in its step 6b summary. A decision file an agent proposes is attributed to its `prov:SoftwareAgent` and its header comment names the PR; Dag accepts it by merging, or asks for changes in review. Decisions 2 and 3 still hold: never edit a committed decision, and ask Dag before adding one that changes or contradicts an active decision. When delegating (step 3), name the active decisions that apply in the brief.
 6b. **Write a PR summary** (implementation PRs only, see step 2b) before removing the worktree: one `provenance/summaries/pr-<N>.ttl` file giving the background of the PR you just finished: what problem it solves, which design choices were made and which alternatives were rejected, per [`docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md`](docs/plans/TRANSCRIPT_SUMMARY_GUIDELINES.md) (issue [#334](https://github.com/daghovland/rdf-datalog/issues/334), part of the agent-provenance epic [#306](https://github.com/daghovland/rdf-datalog/issues/306)). Self-authored — you write your own summary, not a separate reviewing agent. `tests/provenance_queries.rs` picks up any new file under `provenance/summaries/` automatically and SHACL-validates it against `backlog/ontology/agentprov-shapes.ttl`.
 7. **Remove the worktree** once the PR merges (keep it around until then — conflict-resolution or review-feedback commits may still need to land on the branch):
    ```bash

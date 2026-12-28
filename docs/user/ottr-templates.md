@@ -392,4 +392,4 @@ If the ontology says `foaf:Person rdfs:subClassOf ex:Agent`, reasoning infers
 - [Deployment](deployment.md) — running `dagalog --serve` and the HTTP API generally
 - [RML mapping](rml-mapping.md) — for CSV / JSON / XML sources
 - [Reasoning and rules](reasoning.md) — OWL-RL + Datalog
-- [OTTR spec](https://spec.ottr.xyz/stOTTR/0.1/) — full stOTTR language reference
+- [OTTR spec](https://spec.ottr.xyz/stOTTR/0.1.6/) — full stOTTR language reference
