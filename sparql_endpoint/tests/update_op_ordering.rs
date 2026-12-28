@@ -360,11 +360,7 @@ async fn commit(server: &common::TestServer, tx: &str) {
 async fn run_tx_scenario(rules: Option<&str>, setup: &[&str], requests: &[&str], expected: bool) {
     let setup: Vec<String> = setup.iter().map(|u| u.to_string()).collect();
     let requests: Vec<String> = requests.iter().map(|u| u.to_string()).collect();
-    let (present, absent): (&[&str], &[&str]) = if expected {
-        (&[X], &[])
-    } else {
-        (&[], &[X])
-    };
+    let (present, absent): (&[&str], &[&str]) = if expected { (&[X], &[]) } else { (&[], &[X]) };
     with_restart(
         rules,
         |server| async move {
@@ -405,7 +401,10 @@ async fn tx_delete_then_insert_in_two_requests_leaves_base_fact_present() {
     run_tx_scenario(
         None,
         &["INSERT DATA { ex:x a ex:K . }"],
-        &["DELETE DATA { ex:x a ex:K . }", "INSERT DATA { ex:x a ex:K . }"],
+        &[
+            "DELETE DATA { ex:x a ex:K . }",
+            "INSERT DATA { ex:x a ex:K . }",
+        ],
         true,
     )
     .await;
@@ -427,7 +426,10 @@ async fn tx_insert_then_delete_in_two_requests_leaves_base_fact_absent() {
     run_tx_scenario(
         None,
         &["INSERT DATA { ex:x a ex:K . }"],
-        &["INSERT DATA { ex:x a ex:K . }", "DELETE DATA { ex:x a ex:K . }"],
+        &[
+            "INSERT DATA { ex:x a ex:K . }",
+            "DELETE DATA { ex:x a ex:K . }",
+        ],
         false,
     )
     .await;
@@ -438,7 +440,10 @@ async fn tx_insert_then_delete_of_new_quad_leaves_it_absent() {
     run_tx_scenario(
         None,
         &[],
-        &["INSERT DATA { ex:x a ex:K . }", "DELETE DATA { ex:x a ex:K . }"],
+        &[
+            "INSERT DATA { ex:x a ex:K . }",
+            "DELETE DATA { ex:x a ex:K . }",
+        ],
         false,
     )
     .await;

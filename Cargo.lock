@@ -3723,6 +3723,7 @@ dependencies = [
  "dag-rdf",
  "datalog",
  "datalog-parser",
+ "indexmap",
  "ingress",
  "jsonld-parser",
  "jsonwebtoken",

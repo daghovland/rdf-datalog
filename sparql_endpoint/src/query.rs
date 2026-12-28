@@ -17,7 +17,6 @@ use crate::{
     AppState,
     constraints::{check_owl_nothing, format_409_body},
     negotiate::{SelectFormat, negotiate_select_format},
-    reasoner_delta::is_deletable,
     serialize::{
         serialize_construct_ntriples,
         sparql_json::{ask_to_sparql_json, to_sparql_json},
@@ -399,11 +398,12 @@ async fn run_transactional_query(
                 return (StatusCode::NOT_FOUND, "Transaction not found").into_response();
             }
         };
+        // The clone is to be replaced by an overlay view (#893).
         let mut view = store.clone();
-        for &q in &tx.pending_inserts {
+        for q in tx.pending.inserts() {
             view.named_graphs.add_quad(q);
         }
-        for &q in &tx.pending_deletes {
+        for q in tx.pending.deletes() {
             view.named_graphs.remove_quad(q);
         }
         view
@@ -480,7 +480,9 @@ async fn run_transactional_query(
 /// Parse and buffer a SPARQL Update inside an open transaction.
 ///
 /// The update is not applied to the live store; instead the prepared quads are
-/// appended to the transaction's `pending_inserts` / `pending_deletes` lists.
+/// buffered in the transaction's pending delta, in order: the last update on
+/// a quad wins, across this request and earlier ones in the transaction
+/// ([#898](https://github.com/daghovland/rdf-datalog/issues/898)).
 ///
 /// Supported: `INSERT DATA`, `DELETE DATA`.
 /// Unsupported inside a transaction: `CLEAR`, `DROP`, `CREATE`, `LOAD`,
@@ -515,31 +517,20 @@ async fn run_transactional_update(update_str: &str, tx_id: &str, state: &AppStat
         }
     };
 
-    // Validate and translate each PreparedOp into raw quads.
-    let mut new_inserts: Vec<dag_rdf::ingress::Quad> = Vec::new();
-    let mut new_deletes: Vec<dag_rdf::ingress::Quad> = Vec::new();
+    // Validate and translate each PreparedOp into raw quads, in order:
+    // `(true, quads)` inserts them, `(false, quads)` deletes them. They are
+    // buffered only once every op is known to be supported.
+    let mut new_ops: Vec<(bool, Vec<dag_rdf::ingress::Quad>)> = Vec::new();
 
     for op in prepared {
         match op {
             PreparedOp::InsertData(tmp) => {
                 // Intern resources into the live store and collect quad IDs
                 // valid in the live store.
-                let quads = translate_to_main_ids(&mut store, &tmp);
-                new_inserts.extend(quads);
+                new_ops.push((true, translate_to_main_ids(&mut store, &tmp)));
             }
             PreparedOp::DeleteData(tmp) => {
-                // Intern resources and collect candidate quads.  We defer
-                // filtering against pending_inserts until we hold the
-                // transaction lock so we can also check previous-request
-                // inserts buffered in tx.pending_inserts.
-                let quads = translate_to_main_ids(&mut store, &tmp);
-                // Pre-filter to base facts of the live store (#888) or quads
-                // in the inserts buffered by this specific request.
-                let candidates: Vec<_> = quads
-                    .into_iter()
-                    .filter(|q| is_deletable(&store, q) || new_inserts.contains(q))
-                    .collect();
-                new_deletes.extend(candidates);
+                new_ops.push((false, translate_to_main_ids(&mut store, &tmp)));
             }
             PreparedOp::PatternUpdate { .. }
             | PreparedOp::ClearDefault
@@ -569,16 +560,18 @@ async fn run_transactional_update(update_str: &str, tx_id: &str, state: &AppStat
             return (StatusCode::NOT_FOUND, "Transaction not found").into_response();
         }
     };
-    tx.pending_inserts.extend(new_inserts);
-    // Extend deletes: also keep quads that were inserted by earlier requests
-    // to this same transaction (they are in tx.pending_inserts but not in the
-    // live store yet).
-    let all_pending_inserts = tx.pending_inserts.clone();
-    tx.pending_deletes.extend(
-        new_deletes
-            .into_iter()
-            .filter(|q| is_deletable(&store, q) || all_pending_inserts.contains(q)),
-    );
+    // A delete cancels an earlier buffered insert of the quad (from this
+    // request or an earlier one), and deletes it at commit if it is a base
+    // fact of the live store (#888, #898).
+    for (insert, quads) in new_ops {
+        for q in quads {
+            if insert {
+                tx.pending.insert(q);
+            } else {
+                tx.pending.delete(&store, q);
+            }
+        }
+    }
     tx.last_activity = std::time::Instant::now();
 
     // Return 200 — the changes are buffered, not committed.
