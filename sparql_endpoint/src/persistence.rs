@@ -1455,4 +1455,48 @@ mod tests {
         let replayed_empty = cl.replay_dataset("empty1").unwrap();
         assert_eq!(replayed_empty.named_graphs.get_all_quads().count(), 0);
     }
+
+    /// Compaction writes base (extensional) quads only: a reasoner-derived
+    /// quad must not come back from replay as a base fact. See
+    /// [#904](https://github.com/daghovland/rdf-datalog/issues/904).
+    #[test]
+    fn compact_multi_skips_derived_quads() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.redb");
+
+        let mut store = Datastore::new(64);
+        let s = store.add_resource(iri("http://example.org/s"));
+        let p = store.add_resource(iri("http://example.org/p"));
+        let base_o = store.add_resource(lit("base"));
+        let derived_o = store.add_resource(lit("derived"));
+        let base = dag_rdf::ingress::Quad {
+            triple_id: DEFAULT_GRAPH_ELEMENT_ID,
+            subject: s,
+            predicate: p,
+            obj: base_o,
+        };
+        let derived = dag_rdf::ingress::Quad {
+            obj: derived_o,
+            ..base
+        };
+        store.named_graphs.add_quad(base);
+        store.named_graphs.add_intensional_quad(derived);
+
+        {
+            let mut cl = QuadChangelog::open(&db_path).unwrap();
+            let (_, after) = cl.compact_multi(&[("ds", &store)]).unwrap();
+            assert_eq!(after, 1, "only the base quad may be written");
+        }
+
+        let cl = QuadChangelog::open(&db_path).unwrap();
+        let mut replayed = Datastore::new(64);
+        cl.replay_into(&mut replayed).unwrap();
+        let all: Vec<_> = replayed.named_graphs.get_all_quads().collect();
+        assert_eq!(all.len(), 1, "derived quad must not be replayed");
+        assert_eq!(
+            replayed.resources.get_graph_element(all[0].obj),
+            &lit("base"),
+            "the surviving quad must be the base fact"
+        );
+    }
 }
