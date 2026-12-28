@@ -284,31 +284,20 @@ per_route!(
     insert_clear_insert_survives_restart_dataset
 );
 
-/// `DELETE DATA X ; INSERT DATA X` of an existing fact: whatever the live
-/// outcome is (that is #898's to decide), the replayed store must agree.
+/// `DELETE DATA X ; INSERT DATA X` of an existing fact leaves it present
+/// (#898), live and in the replayed store. More orderings are covered in
+/// `tests/update_op_ordering.rs`.
 async fn delete_insert_same_fact_replays_like_live(route: Route) {
-    let dir = tempfile::tempdir().unwrap();
-    let pattern = "ex:x ex:p ex:o";
-    let live = {
-        let server = common::TestServer::start_writable_persistent("", dir.path()).await;
-        accepted(&server, route, "INSERT DATA { ex:x ex:p ex:o . }").await;
-        accepted(
-            &server,
-            route,
+    run_scenario(
+        route,
+        &[
+            "INSERT DATA { ex:x ex:p ex:o . }",
             "DELETE DATA { ex:x ex:p ex:o . } ; INSERT DATA { ex:x ex:p ex:o . }",
-        )
-        .await;
-        let live = ask(&server, pattern).await;
-        server.shutdown().await;
-        live
-    };
-    let server = common::TestServer::start_writable_persistent("", dir.path()).await;
-    assert_eq!(
-        ask(&server, pattern).await,
-        live,
-        "after restart `{pattern}` must be as it was live"
-    );
-    server.shutdown().await;
+        ],
+        &["ex:x ex:p ex:o"],
+        &[],
+    )
+    .await;
 }
 per_route!(
     delete_insert_same_fact_replays_like_live,

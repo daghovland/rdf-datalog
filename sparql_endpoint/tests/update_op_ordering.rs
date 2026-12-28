@@ -20,6 +20,10 @@ Contact: hovlanddag@gmail.com
 //!   request and across requests.
 //!
 //! Deleting a derived-only quad is still a no-op (decision 11, #888).
+//! With a reasoner, a later WHERE clause does not yet see what the
+//! reasoner derives from earlier operations of the request
+//! ([#921](https://github.com/daghovland/rdf-datalog/issues/921)); those
+//! tests are ignored.
 //! Each test checks the live store and the store replayed from the
 //! changelog after a restart.
 
@@ -466,6 +470,52 @@ async fn tx_delete_then_insert_of_derived_only_quad_makes_it_a_base_fact() {
         },
         &["ex:s a ex:A"],
         &["ex:s a ex:Seed"],
+    )
+    .await;
+}
+
+// ── Later WHERE clauses with a reasoner ──────────────────────────────────────
+
+/// A WHERE clause sees what the reasoner derives from an earlier operation
+/// of the same request, as it would if the operations were sent as separate
+/// requests.
+#[tokio::test]
+#[ignore = "WHERE does not see the reasoner's consequences of earlier operations; see #921"]
+async fn insert_where_sees_quad_derived_from_earlier_insert() {
+    with_restart(
+        Some(SEED_RULES),
+        |server| async move {
+            update(
+                &server,
+                "INSERT DATA { ex:s a ex:Seed . } ; INSERT { ?x a ex:Z } WHERE { ?x a ex:A }",
+            )
+            .await;
+            server
+        },
+        &["ex:s a ex:A", "ex:s a ex:Z"],
+        &[],
+    )
+    .await;
+}
+
+/// Deleting the base fact of a quad that is also derived leaves it
+/// visible (#888), to a later WHERE clause of the same request too.
+#[tokio::test]
+#[ignore = "WHERE does not see the reasoner's consequences of earlier operations; see #921"]
+async fn insert_where_sees_derived_quad_after_deleting_its_base_fact() {
+    with_restart(
+        Some(SEED_RULES),
+        |server| async move {
+            update(&server, "INSERT DATA { ex:s a ex:Seed . ex:s a ex:A . }").await;
+            update(
+                &server,
+                "DELETE DATA { ex:s a ex:A . } ; INSERT { ?x a ex:Z } WHERE { ?x a ex:A }",
+            )
+            .await;
+            server
+        },
+        &["ex:s a ex:A", "ex:s a ex:Z"],
+        &[],
     )
     .await;
 }
