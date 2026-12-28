@@ -37,8 +37,10 @@ Contact: hovlanddag@gmail.com
 //!
 //! ### Compaction note
 //!
-//! The log grows unbounded in this first implementation.  Checkpoint / snapshot
-//! compaction (replace the log with a full-dataset snapshot) is a follow-up.
+//! `POST /$/compact` ([`QuadChangelog::compact_multi`]) replaces the log with
+//! one `InsertQuad` per live base (extensional) quad, plus the dataset and
+//! ruleset entries. Derived quads are left out: replay re-derives them (see
+//! [#904](https://github.com/daghovland/rdf-datalog/issues/904)).
 
 use dag_rdf::{
     Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
@@ -446,8 +448,9 @@ impl QuadChangelog {
 
     // ── Compaction ────────────────────────────────────────────────────────────
 
-    /// Atomically rewrite the log to contain only the current live quads for
-    /// every dataset passed in `datasets` (name, its `Datastore`), plus every
+    /// Atomically rewrite the log to contain only the current live base
+    /// (extensional) quads for every dataset passed in `datasets` (name, its
+    /// `Datastore`), plus every
     /// preserved ruleset-mutation entry still relevant to one of those
     /// datasets.
     ///
@@ -486,7 +489,12 @@ impl QuadChangelog {
                     name: (*name).to_string(),
                 });
             }
-            for quad in ds.named_graphs.get_all_quads() {
+            // Base (extensional) quads only (#904, decision 11): a derived
+            // quad written here would replay as a base fact, so deleting
+            // what it was derived from, or changing the ruleset, would no
+            // longer remove it. Replay re-derives the closure from the
+            // base quads and the ruleset entries kept below.
+            for quad in ds.named_graphs.extensional_quads() {
                 new_entries.push(insert_quad_entry(name, ds, quad));
             }
         }
