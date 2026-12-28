@@ -1,0 +1,39 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:920 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_parser: merge several FROM graphs and apply FROM NAMED (#897)" ;
+    bl:number 920 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:897 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr920 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:897 ;
+    prov:startedAtTime "2026-12-28T10:28:34Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T10:46:54Z"^^xsd:dateTime .
+
+session:pr920Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #897 reported two gaps in SPARQL 1.1 section 13.2 dataset handling, both left over from #895: dataset_active_graph used only the first FROM whose IRI was interned and skipped unknown ones (so FROM <unknown> fell back to the store's real default graph), and FROM NAMED was parsed but never applied, so GRAPH ?g ranged over every graph in the store. The default graph is now a new ActiveGraph::Merge over the sorted, deduplicated ids of the known FROM graphs. It reuses the triple-level dedup and the LIMIT-pushdown gate that #854 built for ActiveGraph::Union, so a triple held by two FROM graphs gives one row. A single known FROM stays Fixed, so the common case keeps its quad-limit pushdown. An empty Merge is an empty default graph, which covers both all-unknown FROMs and FROM NAMED alone. A new ActiveGraph::scan helper returns the list of graph scans plus a dedup flag, and the bgp.rs core matcher, the paths.rs negated set, zero-length paths and transitive closure all go through it. For FROM NAMED, the GRAPH arm in components.rs skips a constant or bound graph outside the list, and scan() and distinct_graph_ids limit an unbound ?g to the listed graphs. Working on this turned up a pre-existing bug: a transitive path with a bound endpoint inside an unbound GRAPH ?g never bound ?g and could step from one named graph into another. transitive_closure now fans out per named graph up front, as the both-unbound branch already did for #203. The W3C harness loaded constructwhere04's FROM <data.ttl> into the default graph and only passed because of the old fallback. It now loads FROM and FROM NAMED files into named graphs keyed by the clause IRI. The W3C SPARQL 1.1 and 1.2 suites show no change, since no vendored eval test other than constructwhere04 uses FROM and the subquery FROM NAMED entries still need RDF/XML loading. Protocol default-graph-uri/named-graph-uri turned out not to be implemented at all; that, DESCRIBE describing from every graph, and EXISTS in BIND/projection using the store's default graph were filed as #922, #923 and #924." ;
+    agp:decisionPoint session:pr920Decision, session:pr920UnionDecision ;
+    agp:reasoningFor ghpull:920 ;
+    prov:wasGeneratedBy session:pr920 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr920Decision a agp:Decision ;
+    agp:summaryText "The FROM NAMED restriction is held in a thread-local (DATASET_NAMED_GRAPHS), which a save-and-restore NamedGraphsGuard installs once per query in execute_inner. This follows the CURRENT_BASE (#346) and PRE_RESOLVED_SERVICES (#744) precedent. The GRAPH arm replaces the active graph while the named-graph set stays the same for the whole query, its subqueries and its EXISTS patterns. A per-query thread-local gives all of them the same dataset without changing any evaluator signature." ;
+    agp:alternative "Carrying the named-graph set inside ActiveGraph, or in a new struct threaded next to it through eval_components and EvalCtx, was rejected. GRAPH overwrites the active graph, so the set would have to be copied into every variant, or about 15 eval_components call sites would have to change, all for a value that is constant per query." ;
+    agp:alternative "Restricting an unbound GRAPH ?g by fanning out in the GRAPH arm (pre-binding ?g and evaluating the inner pattern with Fixed per allowed graph) was rejected in favour of doing it in ActiveGraph::scan. Pre-binding would make ?g visible to FILTER/BIND inside the GRAPH block earlier than before. The transitive-closure fan-out was still needed, because it fixes a separate bug." .
+
+session:pr920UnionDecision a agp:Decision ;
+    agp:summaryText "FROM <urn:x-arq:UnionGraph> on its own does not count as a dataset clause when computing the named graphs, so GRAPH ?g under union mode still ranges over every named graph. This keeps the existing #834 test for that and matches ARQ's union-default-graph mode. Combined with a real FROM or FROM NAMED clause, the named graphs are restricted as usual, and the default graph stays the union." ;
+    agp:alternative "Reading section 13.2 literally, so that any FROM clause (including the union pseudo-graph) empties the named graphs, was rejected. Union mode is a store-mode overlay for the default graph, not a dataset built from listed graphs, and the literal reading would break union_default_graph_tests' GRAPH ?g case." .
