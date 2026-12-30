@@ -535,15 +535,25 @@ pub(crate) fn eval_component(
             let mut merged_children: Vec<profile::ProfileNode> = Vec::new();
             for sub in solutions {
                 deadline.check()?;
+                // A graph outside the query's `FROM NAMED` graphs is not a
+                // named graph of its dataset, so `GRAPH <g>` (or a `?g`
+                // already bound to it) matches nothing; an unbound `?g` is
+                // limited to the `FROM NAMED` graphs by `ActiveGraph::scan`.
+                // With no dataset clause every graph is allowed. See issue
+                // #897 and `super::dataset_named_graphs`.
                 let scoped_graph = match graph_term {
                     Term::Constant(gel) => {
                         let Some(&graph_id) = datastore.resources.resource_map.get(gel) else {
                             continue;
                         };
+                        if !super::named_graph_allowed(graph_id) {
+                            continue;
+                        }
                         ActiveGraph::Fixed(graph_id)
                     }
                     Term::Variable(var) => {
                         match sub.get(var).and_then(|val| val.to_id(datastore)) {
+                            Some(graph_id) if !super::named_graph_allowed(graph_id) => continue,
                             Some(graph_id) => ActiveGraph::Fixed(graph_id),
                             None => ActiveGraph::Variable(var.clone()),
                         }

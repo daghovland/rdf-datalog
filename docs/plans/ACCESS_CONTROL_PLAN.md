@@ -124,28 +124,21 @@ finer-than-graph control — the motivating use case in #437 and
   boolean filter result even if the matched rows themselves never appear in
   the output, so these need the same graph-scope check as ordinary
   `QueryComponent::Graph` nodes, not just a skip.
-- `ast::DatasetClause` (`ast.rs:41-45`) has two variants, but they are
-  **not symmetric today**: `Default(iri)` (`FROM <iri>`) is read by
-  `dataset_active_graph` (`execute/mod.rs:780-789`) — the first `Default`
-  clause present *retargets the active default graph itself* to `<iri>`,
-  overriding graph 0, so it's a real access-scope lever a rewrite must
-  check. `Named(iri)` (`FROM NAMED`) is a different story: it is
-  constructed by the parser (`lib.rs:2467`) but **grepping its only other
-  reference in the whole `sparql_parser` crate shows zero consumers** — no
-  evaluation code anywhere reads `DatasetClause::Named` to restrict which
-  named graphs a `GRAPH <iri>`/`GRAPH ?g` pattern may reach. In other
-  words, `FROM NAMED` is parsed for conformance but currently has no
-  runtime effect at all: a query can `GRAPH <any-graph-in-the-store>`
-  regardless of whether that graph was ever declared via `FROM NAMED`.
-  This means `Named` entries are **not** a usable access-restriction lever
-  today, and the doc's earlier framing of checking "`FROM NAMED` and
-  `Graph(term, ...)`" as parallel controls was wrong — the actual control
-  points are the `Graph` terms themselves (bound-IRI and unbound-variable,
-  both covered below) and `DatasetClause::Default`. Whether `FROM NAMED`
-  should start being enforced as an *additional*, narrower allow-list on
-  top of the identity's own grants is a reasonable phase-1 design
-  question, but it is a new behavior to design, not an existing lever to
-  reuse.
+- `ast::DatasetClause` (`ast.rs:41-45`) has two variants, and both are
+  access-scope levers (SPARQL 1.1 §13.2, implemented in
+  [#897](https://github.com/daghovland/rdf-datalog/issues/897)).
+  `Default(iri)` (`FROM <iri>`) is read by `dataset_active_graph`
+  (`execute/mod.rs`): the default graph becomes the RDF merge of every
+  `FROM` graph (`ActiveGraph::Merge`), replacing graph 0, and an unknown
+  `FROM` IRI is an empty graph. `Named(iri)` (`FROM NAMED`) is read by
+  `dataset_named_graphs`: once a query has any `FROM`/`FROM NAMED`
+  clause, `GRAPH <iri>`/`GRAPH ?g` can only reach the listed `FROM NAMED`
+  graphs. Only `FROM <urn:x-arq:UnionGraph>` on its own leaves the named
+  graphs unrestricted. So `FROM NAMED` narrows what a query can reach, but
+  it is chosen by the query author: it is a narrower allow-list a rewrite
+  could *inject*, never a substitute for checking the `Graph` terms
+  themselves (bound-IRI and unbound-variable, both covered below) and
+  `DatasetClause::Default` against the identity's own grants.
 - Confirmed via the same function: with **no** `FROM` clause at all, the
   default graph is `ActiveGraph::Fixed(DEFAULT_GRAPH_ELEMENT_ID)` — i.e. a
   bare BGP with no `GRAPH`/`FROM` only ever matches graph 0, never a union

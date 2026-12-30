@@ -89,9 +89,10 @@ When `dataset` is non-empty:
 - `Default` clauses: pass their graph IDs as the set of default graphs (union for BGP evaluation)
 - `Named` clauses: restrict which graphs are accessible through `GRAPH` patterns
 
-For the initial implementation: single `FROM <iri>` — use that graph ID as `ActiveGraph::Fixed`
-instead of `DEFAULT_GRAPH_ELEMENT_ID`. Multiple FROM clauses or FROM NAMED restriction
-can be tackled in a follow-up.
+Implemented as `dataset_active_graph` / `dataset_named_graphs` in `sparql_parser/src/execute/mod.rs`:
+a single known `FROM <iri>` gives `ActiveGraph::Fixed`, several give `ActiveGraph::Merge` (an RDF
+merge, triples deduplicated), an unknown `FROM` IRI is an empty graph, and `FROM NAMED` limits
+`GRAPH` once any dataset clause is present. See [#897](https://github.com/daghovland/rdf-datalog/issues/897).
 
 ---
 
