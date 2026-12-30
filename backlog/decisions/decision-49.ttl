@@ -1,0 +1,26 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also the provenance-check skill and
+# backlog/ontology/MODELING_NOTES.md.
+# Refines decision 43. Proposed by the agent that wrote PR #935, after Dag
+# approved scoped blank nodes and asked how a document is identified; Dag
+# accepts it by merging.
+
+session:claudeOpus56 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.6" .
+
+decision:49 a bl:Decision ;
+    bl:decisionNumber 49 ;
+    bl:decisionText "For blank node scoping, a document is one act of parsing or generating RDF, with a random 64-bit scope. Files read again at every start (--data, --mapping, --ottr, --ontology) instead get a scope hashed from their path and content." ;
+    bl:decisionRationale "An IRI does not identify a document, since its content can change, and request bodies have no name. Startup files need the same nodes after a restart so that the changelog still refers to them, but an edited file is a new document because its labels may mean something else." ;
+    bl:decidedAt "2026-12-30T19:31:46Z"^^xsd:dateTime ;
+    prov:wasAttributedTo session:claudeOpus56 ;
+    bl:decisionRelatesTo ghissues:905, ghissues:932, ghpull:935 .

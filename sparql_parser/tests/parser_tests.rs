@@ -537,7 +537,7 @@ fn construct_blank_node_template_fresh_per_solution() {
 
     // Collect the blank-node IDs used as objects of vcard:N triples
     let vcard_n = make_iri("http://www.w3.org/2006/vcard/ns#N");
-    let bnode_ids: Vec<u32> = triples
+    let bnode_ids: Vec<_> = triples
         .iter()
         .filter_map(|t| {
             if t.predicate == vcard_n {
