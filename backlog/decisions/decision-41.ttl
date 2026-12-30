@@ -1,0 +1,26 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also CLAUDE.md step 2b and
+# backlog/ontology/MODELING_NOTES.md.
+# Dag asked on 2026-12-28, in chat, for one decision per specification,
+# naming the version in use with a link to it. The version was read off
+# the current code, tests and docs by the agent that wrote this file;
+# Dag accepts it by merging the PR that adds it.
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+decision:41 a bl:Decision ;
+    bl:decisionNumber 41 ;
+    bl:decisionText "SERVICE clauses are parsed by SPARQL 1.1 Federated Query (W3C Recommendation, 21 March 2013); remote execution is not implemented: under NetworkPolicy::Ignore a SERVICE returns no results, otherwise a non-SILENT SERVICE is an error." ;
+    bl:decidedAt "2026-12-28T15:55:47Z"^^xsd:dateTime ;
+    prov:wasAttributedTo session:claudeOpus55 ;
+    rdfs:seeAlso <https://www.w3.org/TR/2013/REC-sparql11-federated-query-20130321/> ;
+    bl:decisionRelatesTo ghissues:118 .

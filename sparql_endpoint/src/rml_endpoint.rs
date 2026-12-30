@@ -27,7 +27,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! See `docs/plans/RML_REST_ENDPOINT_PLAN.md` for the full design.
 //!
-//! Spec: <https://www.w3.org/TR/rml/>
+//! Spec: <https://w3id.org/rml/core/spec>
 
 use crate::AppState;
 use crate::persistence::{LogEntry, to_repr};

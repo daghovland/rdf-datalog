@@ -24,7 +24,7 @@ execution core.
 
 ## Spec and paper references
 
-- RML 1.0 (W3C) — <https://www.w3.org/TR/rml/>
+- RML-Core (W3C KG-Construct Community Group) — <https://w3id.org/rml/core/spec>
 - R2RML (predecessor, SQL sources) — <https://www.w3.org/TR/r2rml/>
 - RML test cases — <https://github.com/kg-construct/rml-test-cases>
 - Percent-encoding — <https://www.rfc-editor.org/rfc/rfc3986#section-2.1>

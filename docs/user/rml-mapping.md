@@ -318,7 +318,7 @@ predicate-object map.
 
 ## Spec conformance
 
-The implementation follows [RML 1.0](https://www.w3.org/TR/rml/),
+The implementation follows [RML-Core](https://w3id.org/rml/core/spec),
 [RFC 9535 JSONPath](https://www.rfc-editor.org/rfc/rfc9535), and
 [XPath 1.0](https://www.w3.org/TR/xpath/). The `ql:JSONPath` and `ql:XPath`
 namespaces (`http://semweb.mmlab.be/ns/ql#JSONPath`,
@@ -449,4 +449,4 @@ larger than typical SPARQL Update bodies.
   [`tests/rml_json_integration.rs`](../../tests/rml_json_integration.rs), and
   [`tests/rml_xml_integration.rs`](../../tests/rml_xml_integration.rs) — the executable test
   suites this page is based on
-- [RML 1.0 W3C spec](https://www.w3.org/TR/rml/)
+- [RML-Core specification](https://w3id.org/rml/core/spec)

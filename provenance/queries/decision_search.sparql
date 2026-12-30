@@ -3,7 +3,8 @@
 # log, #844: backlog/decisions/*.ttl). Returns superseded decisions too,
 # with ?supersededBy bound to the decision that replaced it, so a match on
 # an old ruling points straight at the current one. Unbound ?supersededBy
-# means the decision is active.
+# means the decision is active. ?specs lists the specification(s) a
+# decision links with rdfs:seeAlso (decisions 14-31).
 #
 # Parameterized via the VALUES line below -- pass a different keyword on
 # the command line without editing this file:
@@ -11,15 +12,18 @@
 # Shipped searching for "sql".
 
 PREFIX bl: <https://dagalog.no/ns/backlog#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 
-SELECT ?number ?decision ?text ?rationale ?decidedAt ?supersededBy WHERE {
+SELECT ?number ?decision ?text ?rationale ?decidedAt ?supersededBy (GROUP_CONCAT(STR(?spec); separator=" ") AS ?specs) WHERE {
   VALUES ?keyword { "sql" }
   ?decision a bl:Decision ;
     bl:decisionNumber ?number ;
     bl:decisionText ?text ;
     bl:decidedAt ?decidedAt .
   OPTIONAL { ?decision bl:decisionRationale ?rationale }
+  OPTIONAL { ?decision rdfs:seeAlso ?spec }
   FILTER (CONTAINS(LCASE(STR(?text)), LCASE(STR(?keyword))))
   OPTIONAL { ?supersededBy bl:supersedes ?decision }
 }
+GROUP BY ?number ?decision ?text ?rationale ?decidedAt ?supersededBy
 ORDER BY ?number

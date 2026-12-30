@@ -14,7 +14,7 @@ streams) to RDF triples using the same standard `apply_rml_mapping` API as CSV.
 
 ## Spec references
 
-- RML 1.0 §LogicalSource — <https://www.w3.org/TR/rml/#logical-source>
+- RML 1.0 §LogicalSource — <https://w3id.org/rml/io/spec>
 - JSONPath (RFC 9535) — <https://www.rfc-editor.org/rfc/rfc9535>
 - `rml:JSONPath` — reference formulation IRI in the W3C RML 1.0 namespace
 - RML W3C test cases (JSON subset) — <https://github.com/kg-construct/rml-test-cases>

@@ -672,6 +672,15 @@ and do not type it: a typed `bl:Issue` stub in a decision file would have
 to satisfy `bl:IssueIsEpicXorHasParentShape`/`bl:WorkItemRequiredFieldsShape`
 and would carry a `bl:state` that goes stale.
 
+**`rdfs:seeAlso` for the specification a decision names.** The decisions
+that fix which version of a specification is in use (13 says to follow
+specifications; 14-31 and 38-41 each name one) link the specification
+document's IRI, dated where the specification has a dated edition. Plain
+`rdfs:seeAlso` was used rather than minting a `bl:` property: it carries
+no domain or range beyond `rdfs:Resource`, so it entails nothing, and
+`decision_search`/`all_active_decisions` return the links as `?specs`.
+`bl:DecisionShape` does not require it.
+
 **`bl:supersedes`** (`bl:Decision` to `bl:Decision`,
 `rdfs:subPropertyOf dcterms:replaces`, which has no domain or range) is the
 only way to change a decision. There is no stored `isActive` flag: a
