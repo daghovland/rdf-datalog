@@ -145,7 +145,9 @@ pub async fn upload_turtle(
         }
     } else {
         for q in new_quads {
-            store.named_graphs.add_quad(q);
+            // `Datastore::add_quad`, not the `QuadTable` one: it bumps the
+            // store generation (#899).
+            store.add_quad(q);
         }
     }
 

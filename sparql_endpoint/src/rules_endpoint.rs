@@ -165,6 +165,10 @@ async fn apply_combined_ruleset(
             store.named_graphs.add_quad(q);
         }
         *entry.reasoner.write().await = None;
+        // Changing the ruleset changes the derived facts queries see, so it
+        // is a write, but it changes `named_graphs` at the `QuadTable` level,
+        // which skips `Datastore`'s generation bump (#899).
+        store.generation += 1;
         return Ok(());
     }
 
@@ -176,6 +180,8 @@ async fn apply_combined_ruleset(
         let new_reasoner = full_rebuild(store, combined).map_err(|e| e.to_string())?;
         *entry.reasoner.write().await = Some(Arc::new(Mutex::new(new_reasoner)));
     }
+    // See the unload branch above (#899).
+    store.generation += 1;
     Ok(())
 }
 
