@@ -293,7 +293,7 @@ pub fn parse_literal_term(literal_turtle: &str) -> Option<RdfLiteral> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dag_rdf::{BlankNodeScope, Datastore, GraphElement};
+    use dag_rdf::{Datastore, GraphElement};
 
     #[test]
     fn parse_simple_turtle() {
