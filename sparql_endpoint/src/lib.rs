@@ -21,6 +21,7 @@ pub mod graph_store;
 pub mod negotiate;
 pub mod openapi;
 pub mod ottr_endpoint;
+pub mod pending_delta;
 pub mod persistence;
 pub mod query;
 pub mod query_builder;

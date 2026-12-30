@@ -13,10 +13,9 @@ Contact: hovlanddag@gmail.com
 //!
 //! Spec: <https://www.w3.org/TR/sparql11-update/>
 
+use crate::pending_delta::PendingDelta;
 use crate::persistence::{LogEntry, clear_graph_entry, delete_quad_entry, insert_quad_entry};
-use crate::reasoner_delta::{
-    DeltaError, apply_reasoner_delta, extensional_graph_quads, is_deletable,
-};
+use crate::reasoner_delta::{DeltaError, apply_reasoner_delta, extensional_graph_quads};
 use dag_rdf::ingress::{DEFAULT_GRAPH_ELEMENT_ID, GraphElementId};
 use dag_rdf::{Datastore, GraphElement, IriReference, RdfResource, ingress};
 use datalog::IncrementalReasoner;
@@ -26,7 +25,6 @@ use sparql_parser::{
     execute, parse_query,
 };
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::fmt;
 
 /// Error from [`apply_prepared_update`].
@@ -1010,8 +1008,13 @@ pub(crate) fn translate_to_main_ids(store: &mut Datastore, tmp: &Datastore) -> V
 ///
 /// Uses a **collect-then-apply** strategy for atomicity: `InsertData`,
 /// `DeleteData`, and `PatternUpdate` mutations are buffered into
-/// `pending_inserts` / `pending_deletes` and don't touch the live store
-/// immediately. If any operation returns an error (e.g. a rejected
+/// a [`PendingDelta`] and don't touch the live store immediately. The
+/// buffer keeps the ops' order: for each quad, the last op that inserted or
+/// deleted it decides the outcome (§3.1.3,
+/// [#898](https://github.com/daghovland/rdf-datalog/issues/898)).
+/// Deleting a quad that is not a base fact is a no-op (#888).
+///
+/// If any operation returns an error (e.g. a rejected
 /// `LOAD`), the function returns immediately; any buffered-but-not-yet-
 /// flushed inserts/deletes never reach the live store, so they are
 /// effectively rolled back. Ops already flushed by an earlier `CLEAR`/
@@ -1043,13 +1046,13 @@ pub(crate) fn translate_to_main_ids(store: &mut Datastore, tmp: &Datastore) -> V
 /// store, and the buffered insert of `x` was only applied afterward, with
 /// nothing left to remove it).
 ///
-/// A naive alternative — moving `CLEAR`/`DROP` into the `pending_deletes`
+/// A naive alternative — moving `CLEAR`/`DROP` into the pending deletes
 /// buffer so it participates in the same end-of-loop net-delta set
 /// arithmetic as other ops — was considered and rejected: see
 /// [#774](https://github.com/daghovland/rdf-datalog/pull/774)'s provenance
 /// summary (`provenance/summaries/pr-774.ttl`, `agp:alternative`), which
 /// found that `CLEAR DEFAULT ; INSERT DATA { same triple }` must still end
-/// with the triple inserted, which batching `CLEAR` into `pending_deletes`
+/// with the triple inserted, which batching `CLEAR` into the pending deletes
 /// would get wrong (it would cancel against the reinsert instead of
 /// preceding it). The flush-before-each-eager-op scheme above satisfies
 /// both: a `CLEAR`/`DROP` always sees the buffered delta that precedes it
@@ -1129,9 +1132,12 @@ fn clear_graphs_through_reasoner(
     }
 }
 
-/// Flush `pending_inserts`/`pending_deletes` to the live store using set
-/// semantics (a quad both inserted and deleted since the last flush is a
-/// net no-op), then clear both buffers. Deletions are applied before
+/// Flush the buffered `pending` delta to the live store, leaving it empty.
+///
+/// `pending` already holds the outcome of the buffered ops in order (the
+/// last op on a quad wins, see [`PendingDelta`] and
+/// [#898](https://github.com/daghovland/rdf-datalog/issues/898)), so its
+/// inserts and deletes are disjoint. Deletions are applied before
 /// insertions so the reasoner's re-derivation step in `apply_deletions`
 /// sees the correct base state. Records the net inserts and deletes this
 /// flush actually applied as an [`AppliedStep::Delta`] in `steps`, unless
@@ -1144,31 +1150,15 @@ fn clear_graphs_through_reasoner(
 fn flush_pending_delta(
     store: &mut Datastore,
     reasoner: Option<&mut IncrementalReasoner>,
-    pending_inserts: &mut Vec<ingress::Quad>,
-    pending_deletes: &mut Vec<ingress::Quad>,
+    pending: &mut PendingDelta,
     steps: &mut Vec<AppliedStep>,
 ) -> Result<(), UpdateError> {
-    let delete_set: HashSet<ingress::Quad> = pending_deletes.iter().copied().collect();
-
-    // Only delete base facts that exist in the live store: deleting a quad
-    // that is only derived is a no-op (#888).
-    let net_deletes: Vec<_> = delete_set
-        .iter()
-        .copied()
-        .filter(|q| is_deletable(store, q))
-        .collect();
+    // Only base facts are deleted (#888), and re-asserted base facts are
+    // not inserts (#877); see `PendingDelta::take_net`.
+    let (net_deletes, net_inserts) = pending.take_net(store);
     for &q in &net_deletes {
         store.remove_quad(q);
     }
-
-    // Only insert quads not cancelled by a matching delete, and not already
-    // base facts: a re-asserted base fact is no change, and listing it here
-    // would make a rollback of this request delete it (#877).
-    let net_inserts: Vec<_> = pending_inserts
-        .iter()
-        .copied()
-        .filter(|q| !delete_set.contains(q) && !store.named_graphs.is_extensional(q))
-        .collect();
     for &q in &net_inserts {
         store.add_quad(q);
     }
@@ -1180,8 +1170,6 @@ fn flush_pending_delta(
         })?;
     }
 
-    pending_inserts.clear();
-    pending_deletes.clear();
     if !net_inserts.is_empty() || !net_deletes.is_empty() {
         steps.push(AppliedStep::Delta {
             inserts: net_inserts,
@@ -1257,9 +1245,9 @@ fn apply_ops(
     // Pending delta: buffered across all INSERT DATA / DELETE DATA /
     // PatternUpdate ops.  Nothing touches the live store for these
     // operations until all ops succeed, ensuring that a later failure
-    // (e.g. a rejected LOAD) leaves the live store unmodified.
-    let mut pending_inserts: Vec<ingress::Quad> = Vec::new();
-    let mut pending_deletes: Vec<ingress::Quad> = Vec::new();
+    // (e.g. a rejected LOAD) leaves the live store unmodified. It keeps
+    // the ops' order: the last op on a quad wins (#898).
+    let mut pending = PendingDelta::new();
 
     // Every flush and CLEAR/DROP in this request, in order: the function's
     // own return value, which callers log to the changelog (#884) and use
@@ -1272,19 +1260,16 @@ fn apply_ops(
             PreparedOp::InsertData(tmp) => {
                 // Intern resources into live store (so IDs are valid there)
                 // but buffer the quads rather than writing to named_graphs.
-                let quads = translate_to_main_ids(store, &tmp);
-                pending_inserts.extend(quads);
+                for q in translate_to_main_ids(store, &tmp) {
+                    pending.insert(q);
+                }
             }
             PreparedOp::DeleteData(tmp) => {
-                let quads = translate_to_main_ids(store, &tmp);
-                // Keep only base facts of the live store (#888) OR quads
-                // already in pending_inserts so that an insert-then-delete in
-                // the same request works correctly.
-                let existing: Vec<_> = quads
-                    .into_iter()
-                    .filter(|q| is_deletable(store, q) || pending_inserts.contains(q))
-                    .collect();
-                pending_deletes.extend(existing);
+                // Cancels an earlier buffered insert of the quad, and deletes
+                // it if it is a base fact of the live store (#888, #898).
+                for q in translate_to_main_ids(store, &tmp) {
+                    pending.delete(store, q);
+                }
             }
             op @ (PreparedOp::ClearDefault
             | PreparedOp::DropDefault
@@ -1294,13 +1279,7 @@ fn apply_ops(
             | PreparedOp::DropNamed
             | PreparedOp::ClearGraph(_)
             | PreparedOp::DropGraph(_)) => {
-                flush_pending_delta(
-                    store,
-                    reasoner.as_deref_mut(),
-                    &mut pending_inserts,
-                    &mut pending_deletes,
-                    &mut steps,
-                )?;
+                flush_pending_delta(store, reasoner.as_deref_mut(), &mut pending, &mut steps)?;
                 // Enumerated only now, after the flush, so a graph that an
                 // earlier op of this request created is cleared and logged
                 // too (#884).
@@ -1323,11 +1302,12 @@ fn apply_ops(
                 // Build a view of the store with the pending delta applied so
                 // that the WHERE clause sees inserts/deletes from earlier ops
                 // in this request (SPARQL 1.1 Update §3.1.3).
+                // The clone is to be replaced by an overlay view (#893).
                 let mut view = store.clone();
-                for &q in &pending_inserts {
+                for q in pending.inserts() {
                     view.named_graphs.add_quad(q);
                 }
-                for &q in &pending_deletes {
+                for q in pending.deletes() {
                     view.named_graphs.remove_quad(q);
                 }
 
@@ -1352,13 +1332,15 @@ fn apply_ops(
 
                 // Intern resources into the live store (not the view) so that
                 // the returned IDs are valid in the live store, then buffer.
+                // Deletes before inserts (§3.1.3): a quad both deleted and
+                // inserted by this op ends up present (#898).
                 for (s, p, o) in to_delete {
                     let quad = ground_quad(store, s, p, o);
-                    pending_deletes.push(quad);
+                    pending.delete(store, quad);
                 }
                 for (s, p, o) in to_insert {
                     let quad = ground_quad(store, s, p, o);
-                    pending_inserts.push(quad);
+                    pending.insert(quad);
                 }
             }
             PreparedOp::LoadGraph {
@@ -1401,7 +1383,7 @@ fn apply_ops(
                             // `load_fetched` only parses and interns -- it
                             // does not write quads into `store` directly, so
                             // the loaded data flows through the same
-                            // pending_inserts buffer (and therefore the same
+                            // pending buffer (and therefore the same
                             // end-of-request `apply_reasoner_delta` call) as
                             // every other insert-producing op in this
                             // function. Writing straight to `store` here
@@ -1415,7 +1397,11 @@ fn apply_ops(
                                 &source,
                             );
                             match parse_result {
-                                Ok(quads) => pending_inserts.extend(quads),
+                                Ok(quads) => {
+                                    for q in quads {
+                                        pending.insert(q);
+                                    }
+                                }
                                 Err(e) if !silent => return Err(e.into()),
                                 Err(_) => {
                                     // LOAD SILENT: suppress parse/format
@@ -1435,13 +1421,7 @@ fn apply_ops(
     // `flush_pending_delta`) rolls the delta back and rebuilds a
     // consistent closure before returning — see
     // https://github.com/daghovland/rdf-datalog/issues/301.
-    flush_pending_delta(
-        store,
-        reasoner,
-        &mut pending_inserts,
-        &mut pending_deletes,
-        &mut steps,
-    )?;
+    flush_pending_delta(store, reasoner, &mut pending, &mut steps)?;
 
     Ok(steps)
 }
@@ -1806,7 +1786,7 @@ pub(crate) fn read_capped_response(
 /// `source_url` is used as the Turtle base IRI for resolving relative IRIs.
 ///
 /// Callers must apply the returned quads to `store` themselves (buffering
-/// them through `pending_inserts` in [`apply_prepared_update_with_options`],
+/// them through the pending inserts in [`apply_prepared_update_with_options`],
 /// so they flow through the same end-of-request `apply_reasoner_delta` call
 /// as every other insert-producing update op -- see #775). Writing directly
 /// to `store` from here, as this function used to do, would bypass an active

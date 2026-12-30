@@ -10,12 +10,12 @@ Contact: hovlanddag@gmail.com
 //! BEGIN / COMMIT / ROLLBACK HTTP transaction API.
 //!
 //! Each open transaction stores the store generation it started with (for
-//! optimistic-concurrency conflict detection), lists of quads to insert/delete
+//! optimistic-concurrency conflict detection), the quads to insert/delete
 //! at commit time, and a last-activity timestamp for stale-transaction eviction.
 //!
 //! Related: [#125](https://github.com/daghovland/rdf-datalog/issues/125)
 
-use dag_rdf::ingress::Quad;
+use crate::pending_delta::PendingDelta;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -26,13 +26,14 @@ pub struct OpenTransaction {
     /// At commit time the live store's generation must equal this value,
     /// otherwise the commit is rejected with HTTP 409 Conflict.
     pub snapshot_generation: u64,
-    /// Quads to insert into the store when the transaction is committed.
+    /// Quads to insert into and delete from the store when the transaction
+    /// is committed, in the order the transaction's updates buffered them
+    /// (the last update on a quad wins, see [`PendingDelta`] and
+    /// [#898](https://github.com/daghovland/rdf-datalog/issues/898)).
     ///
     /// All IDs are valid in the live store's `GraphElementManager` because
     /// resources were interned into the live store at write time.
-    pub pending_inserts: Vec<Quad>,
-    /// Quads to delete from the store when the transaction is committed.
-    pub pending_deletes: Vec<Quad>,
+    pub pending: PendingDelta,
     /// Wall-clock time of the most recent activity on this transaction.
     ///
     /// Used by [`TransactionRegistry::purge_stale`] to evict idle transactions.
@@ -60,8 +61,7 @@ impl TransactionRegistry {
             id.clone(),
             OpenTransaction {
                 snapshot_generation: generation,
-                pending_inserts: Vec::new(),
-                pending_deletes: Vec::new(),
+                pending: PendingDelta::new(),
                 last_activity: Instant::now(),
             },
         );

@@ -1,0 +1,35 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:918 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "sparql_endpoint: apply buffered update operations in order (#898)" ;
+    bl:number 918 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:898 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr918 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:898 ;
+    prov:startedAtTime "2026-12-28T10:15:57Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T10:34:05Z"^^xsd:dateTime .
+
+session:pr918Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #898 found that DELETE DATA X ; INSERT DATA X in one SPARQL Update request ended with X deleted, against SPARQL 1.1 Update section 3.1.3, which runs the operations of a request in order. The endpoint buffers inserts and deletes and applies them at flush time; flush_pending_delta cancelled the two buffers as sets, so a quad in both was removed if it was a base fact and never re-inserted. Transaction commit did the same, and a buffered transactional DELETE DATA of a quad inserted by an earlier request of the same transaction was dropped, because it was pre-filtered against the current request's inserts only. The fix is one shared type, PendingDelta: two disjoint insertion-ordered sets where the last operation on a quad wins. Inserting drops the quad from the pending deletes; deleting drops it from the pending inserts and records the delete only if the quad is a base fact of the live store, keeping decision 11 (#888) that deleting a derived-only quad is a no-op. take_net keeps the #877 rule that re-asserted base facts are not inserts. In a DELETE/INSERT WHERE operation the delete template is buffered first, so a quad both deleted and inserted ends up present. Because the sets are disjoint, live store plus inserts minus deletes is the buffered state in any order, so the WHERE view, the transaction read view and the changelog Delta steps from #902 need no change in logic, and replay agrees with live state in every ordering. No new Datastore clone was added (decision 12). Tests written first showed which orderings were already right: insert-then-delete and the no-reasoner WHERE visibility cases passed, delete-then-insert in every form failed. Two extra tests found that with a reasoner a later WHERE does not see what the reasoner derives from earlier operations of the request, since the view holds only the base delta and the reasoner runs at flush time. #893's overlay view would not fix that, so it was filed as #921 and the tests are ignored." ;
+    agp:abstractText "Keep buffered update inserts and deletes as disjoint ordered sets where the last operation on a quad wins, in requests and transactions." ;
+    agp:decisionPoint session:pr918Decision ;
+    agp:reasoningFor ghpull:918 ;
+    prov:wasGeneratedBy session:pr918 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr918Decision a agp:Decision ;
+    agp:summaryText "Keep the buffered delta as two disjoint sets updated in operation order (last operation wins), shared by SPARQL Update requests and transactions, instead of computing a net delta from unordered buffers at flush time." ;
+    agp:alternative "Keeping the unordered buffers and resolving the order at flush time from a sequence number per quad was rejected: it needs the same bookkeeping as the ordered sets, but only at the end, and the WHERE view and transaction read view would still see the unordered buffers. Flushing to the live store after every operation was rejected: a rejected request would then need the store snapshot or an undo journal for every request, not only for those with CLEAR/DROP, which goes against decision 12 until #893 lands. Fixing the reasoner WHERE visibility (#921) here was rejected for the same reason: it needs the reasoner to run between operations." .
