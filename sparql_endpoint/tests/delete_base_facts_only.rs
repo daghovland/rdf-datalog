@@ -595,6 +595,31 @@ async fn gsp_delete_deletes_base_facts_and_keeps_supported_derived_quads() {
     .await;
 }
 
+/// GSP `DELETE ?default` shares `CLEAR DEFAULT`'s path (#776): a derived
+/// default-graph quad whose support is in a named graph stays, and the
+/// restarted server, which re-derives from the base facts, agrees.
+#[tokio::test]
+async fn gsp_delete_default_keeps_default_graph_quads_derived_from_a_named_graph() {
+    with_restart(
+        CROSS_GRAPH_RULES,
+        |server| async move {
+            accepted(
+                &server,
+                Route::Dataset,
+                "INSERT DATA { ex:t a ex:Other . GRAPH ex:g { ex:s a ex:Seed . } }",
+            )
+            .await;
+            let url = server.gsp_default_url();
+            let status = gsp(&server, reqwest::Method::DELETE, url, None).await;
+            assert!(status.is_success(), "GSP DELETE ?default failed: {status}");
+            server
+        },
+        &["ex:s a ex:A", "GRAPH ex:g { ex:s a ex:Seed }"],
+        &["ex:t a ex:Other"],
+    )
+    .await;
+}
+
 /// GSP `PUT` replaces the base facts of the graph; derived quads in it
 /// that are still supported stay.
 #[tokio::test]
