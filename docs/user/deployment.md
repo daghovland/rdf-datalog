@@ -92,6 +92,16 @@ CLI flags take precedence over environment variables.
 | `DAGALOG_OIDC_BROWSER_FLOW` | `--oidc-browser-flow` | `msal` | Which sign-in flow `--oidc-browser-client-id` activates: `msal` (Azure Entra ID via MSAL.js) or `oidc-pkce` (generic Authorization Code + PKCE, for Google/Keycloak/Auth0/any OIDC provider) |
 | `DAGALOG_CORS_ALLOW_ORIGIN` | `--cors-allow-origin` | *(none)* | Origin(s) allowed to make cross-origin state-changing requests (comma-separated) |
 
+### Blank nodes and restarts
+
+Blank nodes belong to the document they were read from. With durable storage,
+updates can refer to blank nodes in a `--data` file, and they still do after a
+restart as long as the file has the same path and content. If you edit or move
+the file, its blank nodes count as new ones, and earlier updates no longer refer
+to them. The same happens once when upgrading from a version where labels looked
+like `_:b1` instead of `_:b4a728d48f02fd046_1`. Use IRIs for things you intend
+to update.
+
 ---
 
 ## Authentication
