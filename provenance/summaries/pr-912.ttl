@@ -1,0 +1,34 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:912 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "rdf_owl_translator: reject anonymous class/restriction nodes with several defining triples (#909)" ;
+    bl:number 912 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:909 .
+
+session:claudeOpus55 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.5" .
+
+session:pr912 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus55 ;
+    prov:used ghissues:909 ;
+    prov:startedAtTime "2026-12-28T09:44:36Z"^^xsd:dateTime ;
+    prov:endedAtTime "2026-12-28T10:20:00Z"^^xsd:dateTime .
+
+session:pr912Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #909, a follow-up filed by #906 (#837): a typed anonymous owl:Class with more than one of owl:intersectionOf/unionOf/complementOf/oneOf (or one constructor with two lists) was translated from whichever triple came first in index order, the rest dropped with a log line. #906 already rejected the untyped version with MalformedClassExpression. OWL 2 Mapping to RDF Graphs §3.2.5 requires every triple to be consumed, so such a node is not a valid encoding. Checking owl:Restriction as the issue asked showed the same problem there: build_restriction tests predicates in a fixed order and takes the first match, so someValuesFrom plus allValuesFrom, two owl:onProperty objects, onProperty plus onProperties, two cardinalities, or owl:onClass next to someValuesFrom all silently lost triples. This applied to untyped restrictions inferred by #906 too, since they reuse the same builder. Fixed in this PR rather than filed: a restriction_shape_error check (no class constructor, at most one property triple, at most one restriction predicate, at most one onClass/onDataRange, and the filler only with a qualified cardinality) runs before build_restriction. The mixed shape is rejected both ways (typed owl:Class with a constructor and owl:onProperty; owl:Restriction with a constructor), matching #906's untyped rule, while a restriction node also typed owl:Class with no constructor (RDFS-materialised input) still builds. Auditing the class_expression() call sites for silently dropped axioms found they all propagate with ?, except the rdf:type ClassAssertion arm, which drops every blank-node class object, well-formed or not, since the original port. That is older and wider than #909, so it was filed as #916 instead of changed here." ;
+    agp:decisionPoint session:pr912Decision ;
+    agp:reasoningFor ghpull:912 ;
+    prov:wasGeneratedBy session:pr912 ;
+    prov:wasAttributedTo session:claudeOpus55 .
+
+session:pr912Decision a agp:Decision ;
+    agp:summaryText "Defer the new errors for typed nodes, like #906 does for untyped ones: they go into deferred_class_expression_errors and are returned only when class_expression() is called on the node, so a malformed node that is never used as a class does not reject the document. A malformed owl:onProperties rdf:List stays an eager MalformedRdfList error, as before (#418); the restriction collector defers only MalformedClassExpression." ;
+    agp:alternative "Fail eagerly in build() for typed nodes, since rdf:type owl:Class already says the node is a class and typed builder errors (#426) are eager. Rejected: the task scoped the rejection to nodes used as a class, a typed owl:Class without any defining triple is already only an error on use, and keeping one rule for typed and untyped nodes is simpler to explain." .

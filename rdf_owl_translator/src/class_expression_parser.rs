@@ -651,10 +651,18 @@ fn is_anon_blank_node(datastore: &Datastore, id: GraphElementId) -> bool {
 /// list members, regardless of whether they appear in `class_expressions`
 /// yet — the unified topological sort handles ordering across both class
 /// expressions and restrictions.
+///
+/// A node with more than one defining triple (two different constructors, or
+/// one constructor with two different lists) is not a valid OWL 2 encoding:
+/// whichever triple defines it, the others are left unconsumed (OWL 2 Mapping
+/// to RDF Graphs §3.2.5). It gets a `MalformedClassExpression` error, returned
+/// in the second component and raised only when the node is used as a class,
+/// as for untyped nodes
+/// ([#909](https://github.com/daghovland/rdf-datalog/issues/909)).
 fn collect_anon_class_exprs(
     datastore: &Datastore,
     ids: &WellKnownIds,
-) -> Result<Vec<AnonExpr>, TranslatorError> {
+) -> Result<AnonExprsWithErrors, TranslatorError> {
     let anon_class_subjects: Vec<GraphElementId> = datastore
         .get_triples_with_object_predicate(ids.owl_class_id, ids.rdf_type_id)
         .filter_map(|tr| match datastore.resources.get_resource(tr.subject) {
@@ -664,6 +672,7 @@ fn collect_anon_class_exprs(
         .collect();
 
     let mut exprs: Vec<AnonExpr> = Vec::new();
+    let mut errors = HashMap::new();
 
     for subj in anon_class_subjects {
         let triples: Vec<Triple> = datastore.get_triples_with_subject(subj).collect();
@@ -672,7 +681,25 @@ fn collect_anon_class_exprs(
             .filter(|tr| is_owl_axiom_predicate(tr.predicate, ids))
             .collect();
 
+        // A typed restriction node may also be `a owl:Class` (e.g. after
+        // RDFS materialisation); with no class constructor it is skipped
+        // below and built as a restriction. With one, it is both.
+        let has_restriction_property = triples.iter().any(|tr| {
+            tr.predicate == ids.owl_on_property_id || tr.predicate == ids.owl_on_properties_id
+        });
         let defining_tr = match defining.as_slice() {
+            [_] if has_restriction_property => {
+                let node = datastore.resources.get_graph_element(subj);
+                errors.insert(
+                    subj,
+                    TranslatorError::MalformedClassExpression(format!(
+                        "owl:Class blank node {node:?} has both a class constructor \
+                         (owl:intersectionOf/unionOf/complementOf/oneOf) and owl:onProperty, \
+                         so it is neither a class expression nor a restriction"
+                    )),
+                );
+                continue;
+            }
             [tr] => *tr,
             [] => {
                 log::warn!(
@@ -681,19 +708,25 @@ fn collect_anon_class_exprs(
                 );
                 continue;
             }
-            [first, ..] => {
-                log::warn!(
-                    "Anonymous owl:Class {} with multiple defining expressions — using first",
-                    subj
+            _ => {
+                let node = datastore.resources.get_graph_element(subj);
+                errors.insert(
+                    subj,
+                    TranslatorError::MalformedClassExpression(format!(
+                        "owl:Class blank node {node:?} has {} defining triples \
+                         (owl:intersectionOf/unionOf/complementOf/oneOf); a class \
+                         expression has exactly one (OWL 2 Mapping to RDF Graphs §3.2.5)",
+                        defining.len()
+                    )),
                 );
-                *first
+                continue;
             }
         };
 
         exprs.push(build_anon_class_expr(datastore, ids, subj, defining_tr)?);
     }
 
-    Ok(exprs)
+    Ok((exprs, errors))
 }
 
 /// Build the [`AnonExpr`] for blank node `subj` from its single defining
@@ -824,10 +857,14 @@ fn build_anon_class_expr(
 }
 
 /// Collect builders for anonymous `owl:Restriction` nodes.
+///
+/// A node whose shape is ambiguous (see [`restriction_shape_error`]) gets its
+/// error in the second component, raised only when it is used as a class.
+/// A malformed `owl:onProperties` list still fails the whole translation.
 fn collect_anon_restriction_exprs(
     datastore: &Datastore,
     ids: &WellKnownIds,
-) -> Result<Vec<AnonExpr>, TranslatorError> {
+) -> Result<AnonExprsWithErrors, TranslatorError> {
     let restriction_subjects: Vec<GraphElementId> = datastore
         .get_triples_with_object_predicate(ids.owl_restriction_id, ids.rdf_type_id)
         .filter_map(|tr| match datastore.resources.get_resource(tr.subject) {
@@ -843,16 +880,25 @@ fn collect_anon_restriction_exprs(
         .collect();
 
     let mut result = Vec::with_capacity(restriction_subjects.len());
+    let mut errors = HashMap::new();
     for subj in restriction_subjects {
-        if let Some(anon) = restriction_expr(datastore, ids, subj)? {
-            result.push(anon);
+        match restriction_expr(datastore, ids, subj) {
+            Ok(Some(anon)) => result.push(anon),
+            Ok(None) => {}
+            Err(e @ TranslatorError::MalformedClassExpression(_)) => {
+                errors.insert(subj, e);
+            }
+            Err(e) => return Err(e),
         }
     }
-    Ok(result)
+    Ok((result, errors))
 }
 
 /// Build the [`AnonExpr`] for restriction node `subj` from its non-`rdf:type`
 /// triples, or `Ok(None)` if no restriction shape matches.
+///
+/// Returns `Err(TranslatorError::MalformedClassExpression)` when the shape is
+/// ambiguous (see [`restriction_shape_error`]).
 fn restriction_expr(
     datastore: &Datastore,
     ids: &WellKnownIds,
@@ -862,6 +908,14 @@ fn restriction_expr(
         .get_triples_with_subject(subj)
         .filter(|tr| tr.predicate != ids.rdf_type_id)
         .collect();
+
+    if let Some(msg) = restriction_shape_error(ids, &triples) {
+        let node = datastore.resources.get_graph_element(subj);
+        return Err(TranslatorError::MalformedClassExpression(format!(
+            "restriction blank node {node:?} {msg}, so which restriction it is \
+             is ambiguous (OWL 2 Mapping to RDF Graphs §3.2.5)"
+        )));
+    }
 
     let pred_iris: Vec<String> = triples
         .iter()
@@ -874,6 +928,71 @@ fn restriction_expr(
         .collect();
 
     build_restriction(datastore, ids, subj, &triples, &pred_iris)
+}
+
+/// Describe why a restriction node's triples do not determine one
+/// restriction, or `None` if they do (or are merely incomplete, which
+/// [`build_restriction`] handles).
+///
+/// A restriction has no class constructor, one property (`owl:onProperty` or
+/// `owl:onProperties`),
+/// one restriction predicate (`owl:someValuesFrom`, `owl:allValuesFrom`,
+/// `owl:hasValue`, `owl:hasSelf` or one of the six cardinalities) and, only
+/// with a qualified cardinality, one `owl:onClass` or `owl:onDataRange`
+/// ([§3.2.4, Table 13](https://www.w3.org/TR/owl2-mapping-to-rdf/#Parsing_of_Expressions)).
+/// [`build_restriction`] picks the first predicate it looks for and ignores
+/// the rest, so more than one of a kind used to drop triples silently
+/// ([#909](https://github.com/daghovland/rdf-datalog/issues/909)).
+fn restriction_shape_error(ids: &WellKnownIds, triples: &[Triple]) -> Option<String> {
+    let count = |preds: &[GraphElementId]| {
+        triples
+            .iter()
+            .filter(|tr| preds.contains(&tr.predicate))
+            .count()
+    };
+    let qualified = [
+        ids.owl_qualified_cardinality_id,
+        ids.owl_min_qualified_cardinality_id,
+        ids.owl_max_qualified_cardinality_id,
+    ];
+    let unqualified = [
+        ids.owl_some_values_from_id,
+        ids.owl_all_values_from_id,
+        ids.owl_has_value_id,
+        ids.owl_has_self_id,
+        ids.owl_cardinality_id,
+        ids.owl_min_cardinality_id,
+        ids.owl_max_cardinality_id,
+    ];
+    let properties = count(&[ids.owl_on_property_id, ids.owl_on_properties_id]);
+    let restriction_preds = count(&qualified) + count(&unqualified);
+    let fillers = count(&[ids.owl_on_class_id, ids.owl_on_data_range_id]);
+    let constructors = triples
+        .iter()
+        .filter(|tr| is_owl_axiom_predicate(tr.predicate, ids))
+        .count();
+    if constructors > 0 {
+        Some(
+            "has a class constructor (owl:intersectionOf/unionOf/complementOf/oneOf) \
+             as well"
+                .to_string(),
+        )
+    } else if properties > 1 {
+        Some(format!(
+            "has {properties} owl:onProperty/owl:onProperties triples"
+        ))
+    } else if restriction_preds > 1 {
+        Some(format!(
+            "has {restriction_preds} restriction triples (owl:someValuesFrom, \
+             owl:allValuesFrom, owl:hasValue, owl:hasSelf or a cardinality)"
+        ))
+    } else if fillers > 1 {
+        Some(format!("has {fillers} owl:onClass/owl:onDataRange triples"))
+    } else if fillers == 1 && count(&unqualified) == 1 {
+        Some("has owl:onClass or owl:onDataRange without a qualified cardinality".to_string())
+    } else {
+        None
+    }
 }
 
 /// Blank nodes typed `rdfs:Datatype`: anonymous data ranges (Table 12 of the
@@ -889,10 +1008,12 @@ fn anonymous_data_range_nodes(
         .collect()
 }
 
-/// Untyped anonymous nodes inferred from their own triples, plus the errors
-/// for untyped nodes whose shape is contradictory, ambiguous or malformed
-/// ([#837](https://github.com/daghovland/rdf-datalog/issues/837)).
-type UntypedAnonExprs = (Vec<AnonExpr>, HashMap<GraphElementId, TranslatorError>);
+/// Anonymous nodes that could be built, plus the errors for nodes whose shape
+/// is contradictory, ambiguous or malformed. The errors are raised only when
+/// the node is used as a class
+/// ([#837](https://github.com/daghovland/rdf-datalog/issues/837),
+/// [#909](https://github.com/daghovland/rdf-datalog/issues/909)).
+type AnonExprsWithErrors = (Vec<AnonExpr>, HashMap<GraphElementId, TranslatorError>);
 
 /// Collect builders for blank nodes with no `rdf:type owl:Class`,
 /// `owl:Restriction` or `rdfs:Datatype` triple, inferring the construct from
@@ -913,7 +1034,7 @@ type UntypedAnonExprs = (Vec<AnonExpr>, HashMap<GraphElementId, TranslatorError>
 /// returns them only when the node is used as a class. The same predicates
 /// also build data ranges (Table 12), so an untyped `[ owl:oneOf ("a") ]` used
 /// as the range of a data property must not reject the document.
-fn collect_untyped_anon_exprs(datastore: &Datastore, ids: &WellKnownIds) -> UntypedAnonExprs {
+fn collect_untyped_anon_exprs(datastore: &Datastore, ids: &WellKnownIds) -> AnonExprsWithErrors {
     let restriction_preds = [ids.owl_on_property_id, ids.owl_on_properties_id];
     let marker_preds = [
         ids.owl_intersection_of_id,
@@ -997,13 +1118,17 @@ fn parse_anonymous_exprs(
     ids: &WellKnownIds,
     decls: &mut OntologyDeclarations,
 ) -> Result<(), TranslatorError> {
-    let mut all: Vec<AnonExpr> = collect_anon_class_exprs(datastore, ids)?;
-    all.extend(collect_anon_restriction_exprs(datastore, ids)?);
+    let (mut all, class_errors) = collect_anon_class_exprs(datastore, ids)?;
+    let (restrictions, restriction_errors) = collect_anon_restriction_exprs(datastore, ids)?;
+    all.extend(restrictions);
     let (untyped, untyped_errors) = collect_untyped_anon_exprs(datastore, ids);
     all.extend(untyped);
-    decls
-        .deferred_class_expression_errors
-        .extend(untyped_errors);
+    decls.deferred_class_expression_errors.extend(
+        class_errors
+            .into_iter()
+            .chain(restriction_errors)
+            .chain(untyped_errors),
+    );
 
     // Deduplicate: a node that is both owl:Class and owl:Restriction typed
     // (unusual but defensive) should only appear once.

@@ -889,6 +889,38 @@ ex:z a ex:C , owl:Thing .
     );
 }
 
+// ── Typed anonymous classes with several defining triples (#909) ────────────
+//
+// `[ a owl:Class ; owl:unionOf (...) ; owl:complementOf ... ]` used to be
+// translated from whichever defining triple came first in index order, so
+// `ex:x a ex:C` could make `ex:x` an `ex:B` through the union while the
+// complement was dropped. The node is not a valid OWL 2 encoding (Mapping to
+// RDF Graphs §3.2.5), so the document is now rejected before reasoning. See
+// https://github.com/daghovland/rdf-datalog/issues/909.
+
+#[test]
+fn typed_class_with_two_defining_triples_rejects_the_document() {
+    let mut ds = Datastore::new(1_000);
+    let ttl = r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:C a owl:Class .
+ex:D a owl:Class .
+ex:E a owl:Class .
+[ a owl:Class ; owl:unionOf ( ex:C ex:D ) ; owl:complementOf ex:E ] rdfs:subClassOf ex:B .
+ex:x a ex:C .
+"#;
+    parse_turtle(&mut ds, ttl.as_bytes()).expect("Turtle parse should succeed");
+    match rdf2owl(&mut ds) {
+        Err(TranslatorError::MalformedClassExpression(_)) => {}
+        Err(other) => panic!("expected MalformedClassExpression, got {other:?}"),
+        Ok(_) => panic!("an owl:Class with two defining triples must reject the document"),
+    }
+}
+
 // ── Tests that cannot be translated (not implemented) ────────────────────────
 //
 // TableauWorks / Imf2AlcWorks: the Tableau (ALC) reasoner is not implemented

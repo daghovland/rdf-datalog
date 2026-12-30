@@ -15,6 +15,11 @@ Contact: hovlanddag@gmail.com
 //! identify the construct is parsed as that construct. Anything else used
 //! as a class is rejected with
 //! [`TranslatorError::MalformedClassExpression`].
+//!
+//! Typed or not, a node whose triples define more than one construct (two
+//! class constructors, two restriction predicates, a constructor and a
+//! restriction) is rejected the same way
+//! ([#909](https://github.com/daghovland/rdf-datalog/issues/909)).
 
 use dag_rdf::{Datastore, IriReference};
 use owl_ontology::{
@@ -221,6 +226,261 @@ fn untyped_node_with_two_class_constructors_is_rejected() {
     assert_malformed(
         translate("[ owl:unionOf ( :C :D ) ; owl:complementOf :E ] rdfs:subClassOf :B ."),
         "untyped node with both owl:unionOf and owl:complementOf",
+    );
+}
+
+#[test]
+fn untyped_node_with_two_union_of_lists_is_rejected() {
+    assert_malformed(
+        translate("[ owl:unionOf ( :C :D ) , ( :E :F ) ] rdfs:subClassOf :B ."),
+        "untyped node with two owl:unionOf lists",
+    );
+}
+
+// ── Typed nodes with several defining triples (#909) ───────────────────────
+//
+// OWL 2 Mapping to RDF Graphs §3.2.5 requires every triple to be consumed.
+// A typed node with two defining triples used to be translated from
+// whichever came first in index order, and the other was dropped.
+
+#[test]
+fn typed_class_with_two_class_constructors_is_rejected() {
+    assert_malformed(
+        translate(
+            "[ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Class with both owl:unionOf and owl:complementOf",
+    );
+}
+
+#[test]
+fn typed_class_with_two_union_of_lists_is_rejected() {
+    assert_malformed(
+        translate("[ a owl:Class ; owl:unionOf ( :C :D ) , ( :E :F ) ] rdfs:subClassOf :B ."),
+        "owl:Class with two owl:unionOf lists",
+    );
+}
+
+#[test]
+fn typed_class_with_intersection_of_and_one_of_is_rejected() {
+    assert_malformed(
+        translate(
+            "[ a owl:Class ; owl:intersectionOf ( :C :D ) ; owl:oneOf ( :a ) ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Class with both owl:intersectionOf and owl:oneOf",
+    );
+}
+
+/// The error surfaces through any axiom that uses the node, not only
+/// `rdfs:subClassOf`.
+#[test]
+fn typed_class_with_two_class_constructors_in_equivalent_class_is_rejected() {
+    assert_malformed(
+        translate(
+            ":A owl:equivalentClass
+                 [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+        ),
+        "owl:Class with two constructors as an owl:equivalentClass object",
+    );
+}
+
+/// Nested in a well-formed expression, the malformed node rejects the whole
+/// translation instead of becoming one of the outer expression's members.
+#[test]
+fn typed_class_with_two_class_constructors_nested_in_union_is_rejected() {
+    assert_malformed(
+        translate(
+            "[ a owl:Class ;
+               owl:unionOf ( :C [ a owl:Class ; owl:unionOf ( :D :E ) ; owl:complementOf :F ] ) ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Class with two constructors nested in a typed owl:unionOf",
+    );
+}
+
+#[test]
+fn typed_class_with_two_class_constructors_in_disjoint_with_is_rejected() {
+    assert_malformed(
+        translate(
+            ":A owl:disjointWith
+                 [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+        ),
+        "owl:Class with two constructors as an owl:disjointWith object",
+    );
+}
+
+#[test]
+fn typed_class_with_two_class_constructors_as_domain_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty ;
+                rdfs:domain [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+        ),
+        "owl:Class with two constructors as an rdfs:domain",
+    );
+}
+
+#[test]
+fn typed_class_with_class_constructor_and_restriction_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:onProperty :p ; owl:someValuesFrom :E ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Class with both owl:unionOf and owl:onProperty",
+    );
+}
+
+#[test]
+fn restriction_with_class_constructor_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :E ;
+               owl:unionOf ( :C :D ) ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with an owl:unionOf",
+    );
+}
+
+/// A restriction node that is also typed `owl:Class` (as after RDFS
+/// materialisation, `owl:Restriction rdfs:subClassOf owl:Class`) but has no
+/// class constructor is still a plain restriction.
+#[test]
+fn restriction_also_typed_class_is_accepted() {
+    let axioms = translate(
+        ":p a owl:ObjectProperty .
+         [ a owl:Restriction , owl:Class ; owl:onProperty :p ; owl:someValuesFrom :C ]
+             rdfs:subClassOf :B .",
+    )
+    .unwrap();
+    assert_eq!(
+        subclasses_of_b(&axioms),
+        vec![&ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(named("p")),
+            Box::new(class("C")),
+        )]
+    );
+}
+
+/// As for untyped nodes (#837), the error is raised only when the node is
+/// used as a class.
+#[test]
+fn typed_class_with_two_class_constructors_not_used_as_class_is_accepted() {
+    translate(
+        ":A a owl:Class ;
+            :note [ a owl:Class ; owl:unionOf ( :C :D ) ; owl:complementOf :E ] .",
+    )
+    .expect("a malformed owl:Class node never used as a class must not be rejected");
+}
+
+#[test]
+fn restriction_with_some_and_all_values_from_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom :C ; owl:allValuesFrom :D ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with both owl:someValuesFrom and owl:allValuesFrom",
+    );
+}
+
+#[test]
+fn restriction_with_two_some_values_from_objects_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :C , :D ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with two owl:someValuesFrom objects",
+    );
+}
+
+#[test]
+fn restriction_with_two_on_property_objects_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty . :q a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p , :q ; owl:someValuesFrom :C ]
+                 rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with two owl:onProperty objects",
+    );
+}
+
+#[test]
+fn restriction_with_on_property_and_on_properties_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:DatatypeProperty . :q a owl:DatatypeProperty .
+             [ a owl:Restriction ; owl:onProperty :p ; owl:onProperties ( :q ) ;
+               owl:someValuesFrom xsd:string ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with both owl:onProperty and owl:onProperties",
+    );
+}
+
+#[test]
+fn restriction_with_cardinality_and_min_cardinality_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ;
+               owl:cardinality \"1\"^^xsd:nonNegativeInteger ;
+               owl:minCardinality \"1\"^^xsd:nonNegativeInteger ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with both owl:cardinality and owl:minCardinality",
+    );
+}
+
+/// `owl:onClass` belongs only with a qualified cardinality. With
+/// `owl:someValuesFrom` it used to be dropped silently.
+#[test]
+fn restriction_with_on_class_and_some_values_from_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom :C ; owl:onClass :D ] rdfs:subClassOf :B .",
+        ),
+        "owl:Restriction with both owl:someValuesFrom and owl:onClass",
+    );
+}
+
+#[test]
+fn untyped_restriction_with_some_and_all_values_from_is_rejected() {
+    assert_malformed(
+        translate(
+            ":p a owl:ObjectProperty .
+             [ owl:onProperty :p ; owl:someValuesFrom :C ; owl:allValuesFrom :D ]
+                 rdfs:subClassOf :B .",
+        ),
+        "untyped restriction with both owl:someValuesFrom and owl:allValuesFrom",
+    );
+}
+
+/// The shape check must not reject a well-formed qualified cardinality
+/// restriction, which legitimately has three restriction triples.
+#[test]
+fn qualified_cardinality_restriction_is_accepted() {
+    let axioms = translate(
+        ":p a owl:ObjectProperty .
+         [ a owl:Restriction ; owl:onProperty :p ; owl:onClass :C ;
+           owl:minQualifiedCardinality \"2\"^^xsd:nonNegativeInteger ] rdfs:subClassOf :B .",
+    )
+    .unwrap();
+    assert_eq!(
+        subclasses_of_b(&axioms),
+        vec![&ClassExpression::ObjectMinQualifiedCardinality(
+            2u32.into(),
+            ObjectPropertyExpression::NamedObjectProperty(named("p")),
+            Box::new(class("C")),
+        )]
     );
 }
 
