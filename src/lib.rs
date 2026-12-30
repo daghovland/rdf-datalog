@@ -11,7 +11,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! The CLI binary (`main.rs`) is a thin wrapper around this library.
 
-use dag_rdf::{Datastore, GraphElement, IriReference, RdfLiteral, RdfResource};
+use dag_rdf::{BlankNodeScope, Datastore, GraphElement, IriReference, RdfLiteral, RdfResource};
 use owl2rl2datalog::{assert_abox, owl2datalog};
 use rdf_owl_translator::rdf2owl;
 use sparql_parser::{
@@ -19,9 +19,10 @@ use sparql_parser::{
 };
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::path::PathBuf;
+use turtle::RdfSyntax;
 
 // ── User-guide doctests ───────────────────────────────────────────────────────
 //
@@ -151,18 +152,36 @@ pub fn load_file(datastore: &mut Datastore, path: &Path) -> Result<(), String> {
         }
         return Ok(());
     }
+    let (syntax, syntax_name) = match ext {
+        "trig" => (RdfSyntax::TriG, "TriG"),
+        "nt" => (RdfSyntax::NTriples, "N-Triples"),
+        "nq" => (RdfSyntax::NQuads, "N-Quads"),
+        _ => (RdfSyntax::Turtle, "Turtle"),
+    };
+    let scope = blank_node_scope(&[path])?;
     let file = File::open(path).map_err(|e| format!("cannot open {}: {}", path.display(), e))?;
-    let reader = BufReader::new(file);
-    match ext {
-        "trig" => turtle::parse_trig(datastore, reader)
-            .map_err(|e| format!("TriG parse error in {}: {}", path.display(), e)),
-        "nt" => turtle::parse_ntriples(datastore, reader)
-            .map_err(|e| format!("N-Triples parse error in {}: {}", path.display(), e)),
-        "nq" => turtle::parse_nquads(datastore, reader)
-            .map_err(|e| format!("N-Quads parse error in {}: {}", path.display(), e)),
-        _ => turtle::parse_turtle(datastore, reader)
-            .map_err(|e| format!("Turtle parse error in {}: {}", path.display(), e)),
+    turtle::parse_document(datastore, BufReader::new(file), syntax, scope)
+        .map_err(|e| format!("{syntax_name} parse error in {}: {}", path.display(), e))
+}
+
+/// The scope for the blank nodes of `paths`, read as one document.
+///
+/// These files are read again at the next start, and the changelog may refer to
+/// their nodes, so the scope is the same as long as the paths and contents are.
+fn blank_node_scope(paths: &[&Path]) -> Result<BlankNodeScope, String> {
+    let mut name = String::new();
+    let mut content: Box<dyn Read> = Box::new(std::io::empty());
+    for path in paths {
+        let error = |e| format!("cannot open {}: {}", path.display(), e);
+        if !path.metadata().map_err(error)?.is_file() {
+            // A pipe can only be read once, and that is for the parser.
+            return Ok(BlankNodeScope::fresh());
+        }
+        name += &std::path::absolute(path).map_err(error)?.to_string_lossy();
+        name.push('\n');
+        content = Box::new(content.chain(File::open(path).map_err(error)?));
     }
+    BlankNodeScope::for_document(&name, content).map_err(|e| format!("cannot read {name}: {e}"))
 }
 
 /// Determine which (if any) frame-based/XML OWL parser should handle `path`,
@@ -206,17 +225,18 @@ fn frame_ontology_ext(path: &Path) -> Result<Option<&'static str>, String> {
 fn parse_frame_ontology_file(ext: &str, path: &Path) -> Result<owl_ontology::Ontology, String> {
     let src = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot open {}: {}", path.display(), e))?;
+    let scope = blank_node_scope(&[path])?;
     match ext {
-        "omn" => manchester_parser::parse(&src)
+        "omn" => manchester_parser::parse_in_scope(&src, scope)
             .map_err(|e| format!("Manchester Syntax parse error in {}: {}", path.display(), e)),
-        "ofn" => owl_functional_parser::parse(&src).map_err(|e| {
+        "ofn" => owl_functional_parser::parse_in_scope(&src, scope).map_err(|e| {
             format!(
                 "OWL 2 Functional-Style Syntax parse error in {}: {}",
                 path.display(),
                 e
             )
         }),
-        "owx" => owl_xml_parser::parse(&src).map_err(|e| {
+        "owx" => owl_xml_parser::parse_in_scope(&src, scope).map_err(|e| {
             format!(
                 "OWL 2 XML Serialization parse error in {}: {}",
                 path.display(),
@@ -382,7 +402,7 @@ pub fn apply_rml_mappings(datastore: &mut Datastore, paths: &[PathBuf]) -> Resul
         let base_dir = path
             .parent()
             .ok_or_else(|| format!("cannot determine parent directory of {}", path.display()))?;
-        rml::apply_rml_mapping(path, base_dir, datastore)
+        rml::apply_rml_mapping_in_scope(path, base_dir, datastore, blank_node_scope(&[path])?)
             .map_err(|e| format!("RML mapping error in {}: {}", path.display(), e))?;
     }
     Ok(())
@@ -406,7 +426,12 @@ pub fn apply_ottr_templates(datastore: &mut Datastore, paths: &[PathBuf]) -> Res
             .map_err(|e| format!("OTTR error in {}: {}", path.display(), e))?;
         docs.push(doc);
     }
-    ottr::expand_documents(&docs, datastore).map_err(|e| format!("OTTR expansion error: {}", e))
+    let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    datastore
+        .in_blank_node_scope(blank_node_scope(&paths)?, |datastore| {
+            ottr::expand_documents(&docs, datastore)
+        })
+        .map_err(|e| format!("OTTR expansion error: {}", e))
 }
 
 // ── Datalog rules ─────────────────────────────────────────────────────────────
@@ -552,7 +577,7 @@ pub fn format_results(result: &SelectResult, format: &OutputFormat) -> String {
 pub fn graph_element_display(el: &GraphElement) -> String {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => format!("<{}>", iri.0),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:b{}", id),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:{}", id),
         GraphElement::GraphLiteral(lit) => rdf_literal_display(lit),
         // Triple terms: display using interned IDs; full RDF 1.2 display tracked in #143.
         GraphElement::TripleTerm(k) => format!("<<( {} {} {} )>>", k.subject, k.predicate, k.obj),
@@ -644,7 +669,7 @@ fn format_table(result: &SelectResult) -> String {
 fn graph_element_raw_value(el: &GraphElement) -> String {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => iri.0.clone(),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:b{}", id),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:{}", id),
         GraphElement::GraphLiteral(lit) => match lit {
             RdfLiteral::LiteralString(s) => s.clone(),
             RdfLiteral::LangLiteral { literal, .. } => literal.clone(),
@@ -733,7 +758,7 @@ fn element_to_json(el: &GraphElement) -> String {
             format!("{{\"type\":\"uri\",\"value\":\"{}\"}}", json_escape(iri))
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            format!("{{\"type\":\"bnode\",\"value\":\"b{}\"}}", id)
+            format!("{{\"type\":\"bnode\",\"value\":\"{}\"}}", id)
         }
         GraphElement::GraphLiteral(lit) => literal_to_json(lit),
         // Triple terms: JSON representation tracked in #143.

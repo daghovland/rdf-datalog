@@ -96,38 +96,21 @@ pub fn assert_abox(datastore: &mut Datastore, ontology: &Ontology) -> RdfTransla
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dag_rdf::{GraphElement, RdfResource};
+    use dag_rdf::{BlankNodeScope, GraphElement, RdfResource};
     use ingress::{IriReference, OntologyVersion, RDF_TYPE};
     use owl_ontology::{ClassExpression, FullIri, Individual};
 
     /// Regression test for [#183](https://github.com/daghovland/rdf-datalog/issues/183):
     /// an anonymous individual materialised by `assert_abox` must never
     /// collide with an unrelated RDF-ingested blank node in the same
-    /// `Datastore`, even when the OWL parser's own anonymous-individual
-    /// counter and `Datastore::new_anonymous_blank_node`'s counter would,
-    /// coincidentally, assign the same raw `u32`.
-    ///
-    /// `Datastore::new_anonymous_blank_node` (i.e.
-    /// `GraphElementManager::create_unnamed_anon_resource`) increments its
-    /// counter *before* minting, so the first call always produces
-    /// `RdfResource::AnonymousBlankNode(1)`. We hand-build an ontology whose
-    /// single anonymous individual carries that exact raw id (`1`), which is
-    /// the only way to deterministically reproduce the collision: a
-    /// parser-driven id can't be pinned down this precisely.
+    /// `Datastore`.
     #[test]
     fn anonymous_individual_does_not_collide_with_rdf_blank_node() {
         let mut ds = Datastore::new(100);
 
-        // An RDF-ingested blank node, e.g. from Turtle. This is the exact
-        // same primitive `GraphElementManager::create_unnamed_anon_resource`
-        // that backs `get_or_create_named_anon_resource`, so it faithfully
-        // stands in for a blank node parsed from RDF data. It is always
-        // `AnonymousBlankNode(1)` for a freshly-created `Datastore`.
+        // The first blank node of the store, and the first of an ontology.
         let rdf_blank_node_id = ds.new_anonymous_blank_node();
 
-        // An ontology with one anonymous individual asserted as a `:Thing`,
-        // carrying the raw id `1` — matching the RDF blank node's raw id
-        // above, to reproduce the collision precisely.
         let class_iri = IriReference("http://example.org/Thing".to_string());
         let ontology = Ontology::new(
             vec![],
@@ -136,7 +119,7 @@ mod tests {
             vec![Axiom::AxiomAssertion(Assertion::ClassAssertion(
                 vec![],
                 ClassExpression::ClassName(FullIri(class_iri.clone())),
-                Individual::AnonymousIndividual(1),
+                Individual::AnonymousIndividual(BlankNodeScope::fresh().new_node()),
             ))],
         );
 

@@ -77,7 +77,7 @@ fn graph_element_to_xml(store: &Datastore, el: &GraphElement) -> String {
             format!("<uri>{}</uri>", xml_escape(&iri.0))
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            format!("<bnode>b{}</bnode>", id)
+            format!("<bnode>{}</bnode>", id)
         }
         GraphElement::GraphLiteral(lit) => literal_to_xml(lit),
         GraphElement::TripleTerm(k) => {

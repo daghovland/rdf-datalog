@@ -81,23 +81,12 @@ Contact: hovlanddag@gmail.com
 //!   resolve to the wrong (or a dangling) value if ever displayed/joined
 //!   against real data by ID. **Still open** — see
 //!   [#809](https://github.com/daghovland/rdf-datalog/issues/809), filed as
-//!   a follow-up when #772 fixed only the blank-node half below: unlike a
-//!   blank node, a triple term's equality depends on its embedded
+//!   a follow-up to #772: a triple term's equality depends on its embedded
 //!   `subject`/`predicate`/`obj` IDs matching entries in whichever store
-//!   resolves them later, so neither sharing nor offsetting the scratch
-//!   store's counter helps.
-//! - A blank-node binding (`RdfResource::AnonymousBlankNode(n)`) was
-//!   allocated from a *per-call* scratch store's own blank-node counter,
-//!   which could numerically collide both with blank nodes already in the
-//!   real query datastore and with a *different* `SERVICE` call's blank
-//!   nodes in the same query (the latter being a correctness bug on its own
-//!   terms: per SPARQL 1.1 §15.3, blank node labels are scoped to one
-//!   results document and must never be treated as equal across two
-//!   documents). **Fixed by #772**: every `SERVICE` call in one query now
-//!   deserializes against one *shared* scratch store, seeded at
-//!   `FEDERATED_BLANK_NODE_BASE` so its blank-node IDs also don't collide
-//!   with the real store's own, for any realistic dataset size — see
-//!   `deserialize_fetched_bodies`'s doc comment for the full reasoning.
+//!   resolves them later.
+//! - A blank-node binding could equal an unrelated blank node of the real
+//!   store or of another `SERVICE` response (#772). Blank nodes now carry their
+//!   scope (decision 43), so this cannot happen.
 //!
 //! Restructuring the two `query.rs` call sites to pre-resolve before
 //! acquiring *any* store lock (avoiding the scratch-store requirement
@@ -257,38 +246,11 @@ fn fetch_service_body_blocking(
     Ok(json_str)
 }
 
-/// Blank-node `GraphElementId`s assigned while deserializing federated
-/// `SERVICE` results are seeded starting from this value, so they cannot
-/// numerically collide with blank nodes already present in the real query
-/// datastore at the time the query runs (issue #772). This does not make a
-/// collision mathematically impossible — the real store's own blank-node
-/// counter also starts at 0 and grows without bound as more data is loaded —
-/// but closes the common case (any dataset with fewer than ~1 billion blank
-/// nodes) with no extra lock acquisition on the real store, which is what
-/// made the full fix (restructuring `sparql_endpoint::query`'s handlers to
-/// get real `&mut Datastore` access before/during pre-resolution) too large
-/// for this issue — see this module's doc comment.
-const FEDERATED_BLANK_NODE_BASE: u32 = 1 << 30;
-
 /// Deserialize every successfully-fetched `SERVICE` response body for one
-/// query into [`SolutionRow`]s, all against **one shared** scratch
-/// `Datastore` rather than a separate scratch store per fetch.
+/// query into [`SolutionRow`]s.
 ///
-/// Sharing one store across every `SERVICE` call in the query (not just
-/// seeding each store's blank-node counter from the same base) matters
-/// because RDF 1.2/SPARQL 1.1 §15.3 blank node labels are scoped to one
-/// results document: the label `"b0"` in one endpoint's response and the
-/// label `"b0"` in a *different* endpoint's response denote unrelated blank
-/// nodes and must never be joined as equal. Deserializing each response
-/// against its own fresh store (the pre-#772 behaviour, just with the
-/// scratch store reused per-call instead of per-query) would have given both
-/// their first blank node the same low numeric ID, making them spuriously
-/// equal under `GraphElement`'s derived `PartialEq` wherever two federated
-/// bindings are compared (e.g. `merge_solutions`' natural join) — the exact
-/// opposite of what per-document label scoping requires. One shared store
-/// (seeded once, at `FEDERATED_BLANK_NODE_BASE`) keeps every blank node
-/// encountered while resolving this query numerically distinct, both from
-/// each other and from the real store's own blank nodes, by construction.
+/// Each response has blank nodes of its own (SPARQL 1.1 §15.3), which never
+/// equal those of another response or of the store being queried.
 ///
 /// Called once `pre_resolve_services` has awaited every concurrent fetch, so
 /// this step is deliberately sequential — these are all pure, non-blocking
@@ -296,11 +258,9 @@ const FEDERATED_BLANK_NODE_BASE: u32 = 1 << 30;
 /// actual network I/O, not this), not a source of real concurrency to begin
 /// with.
 ///
-/// Triple-term bindings are *not* covered by this fix: a
+/// Triple-term bindings are not handled: a
 /// `GraphElement::TripleTerm`'s `subject`/`predicate`/`obj` are
-/// `GraphElementId`s into whichever store resolves them later, and sharing
-/// the scratch store across calls (or offsetting its counter) does nothing
-/// for a store other than the scratch one — see issue
+/// `GraphElementId`s into whichever store resolves them later — see issue
 /// [#809](https://github.com/daghovland/rdf-datalog/issues/809), filed as a
 /// follow-up, and the `#[ignore]`d regression test in
 /// `sparql_endpoint/tests/service_federation.rs`.
@@ -308,7 +268,6 @@ fn deserialize_fetched_bodies(
     bodies: Vec<(ServiceKey, bool, Result<String, FetchFailure>)>,
 ) -> Vec<(ServiceKey, bool, Result<Vec<SolutionRow>, FetchFailure>)> {
     let mut scratch = Datastore::new(64);
-    scratch.resources.anon_resource_count = FEDERATED_BLANK_NODE_BASE;
 
     bodies
         .into_iter()

@@ -29,7 +29,7 @@ Contact: hovlanddag@gmail.com
 //!
 //! Run just this file: `cargo test --test w3c_rdf_conformance`
 
-use dag_rdf::{Datastore, GraphElement, RdfResource};
+use dag_rdf::{BlankNode, Datastore, GraphElement, RdfResource};
 use dagalog::load_file;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -63,7 +63,7 @@ struct ManifestEntry {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum NTerm {
     Ground(GraphElement),
-    Blank(u32),
+    Blank(BlankNode),
 }
 
 fn gel_to_nterm(el: GraphElement) -> NTerm {
@@ -88,8 +88,8 @@ fn datastore_to_nquads(ds: &Datastore) -> Vec<[NTerm; 4]> {
         .collect()
 }
 
-fn blank_node_ids(quads: &[[NTerm; 4]]) -> Vec<u32> {
-    let mut ids: HashSet<u32> = HashSet::new();
+fn blank_node_ids(quads: &[[NTerm; 4]]) -> Vec<BlankNode> {
+    let mut ids: HashSet<BlankNode> = HashSet::new();
     for quad in quads {
         for term in quad {
             if let NTerm::Blank(id) = term {
@@ -97,19 +97,19 @@ fn blank_node_ids(quads: &[[NTerm; 4]]) -> Vec<u32> {
             }
         }
     }
-    let mut v: Vec<u32> = ids.into_iter().collect();
+    let mut v: Vec<BlankNode> = ids.into_iter().collect();
     v.sort();
     v
 }
 
-fn map_term(t: &NTerm, bij: &HashMap<u32, u32>) -> NTerm {
+fn map_term(t: &NTerm, bij: &HashMap<BlankNode, BlankNode>) -> NTerm {
     match t {
         NTerm::Blank(id) => NTerm::Blank(*bij.get(id).unwrap_or(id)),
         other => other.clone(),
     }
 }
 
-fn apply_bijection(quads: &[[NTerm; 4]], bij: &HashMap<u32, u32>) -> Vec<[NTerm; 4]> {
+fn apply_bijection(quads: &[[NTerm; 4]], bij: &HashMap<BlankNode, BlankNode>) -> Vec<[NTerm; 4]> {
     quads
         .iter()
         .map(|[g, s, p, o]| {
@@ -128,9 +128,9 @@ fn apply_bijection(quads: &[[NTerm; 4]], bij: &HashMap<u32, u32>) -> Vec<[NTerm;
 fn bijection_isomorphic(
     actual: &[[NTerm; 4]],
     expected_sorted: &[[NTerm; 4]],
-    act_bns: &[u32],
-    exp_bns: &[u32],
-    bij: &mut HashMap<u32, u32>,
+    act_bns: &[BlankNode],
+    exp_bns: &[BlankNode],
+    bij: &mut HashMap<BlankNode, BlankNode>,
 ) -> bool {
     if act_bns.is_empty() {
         let mut mapped = apply_bijection(actual, bij);
@@ -138,7 +138,7 @@ fn bijection_isomorphic(
         return mapped == expected_sorted;
     }
     let act_bn = act_bns[0];
-    let used_exp: HashSet<u32> = bij.values().copied().collect();
+    let used_exp: HashSet<BlankNode> = bij.values().copied().collect();
     for &exp_bn in exp_bns {
         if used_exp.contains(&exp_bn) {
             continue;

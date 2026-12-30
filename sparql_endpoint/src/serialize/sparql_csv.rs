@@ -48,7 +48,7 @@ fn graph_element_to_csv(el: &GraphElement) -> String {
             format!("<{}>", iri.0)
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            format!("_:b{}", id)
+            format!("_:{}", id)
         }
         GraphElement::GraphLiteral(lit) => literal_to_csv(lit),
         // Triple terms in CSV output require RDF 1.2 support (#143).

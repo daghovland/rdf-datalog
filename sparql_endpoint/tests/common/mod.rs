@@ -9,7 +9,7 @@ Contact: hovlanddag@gmail.com
 //! Shared helpers for sparql_endpoint integration tests.
 
 use crate::common;
-use dag_rdf::datastore::Datastore;
+use dag_rdf::{BlankNodeScope, Datastore};
 use datalog::Rule;
 use ingress::NetworkPolicy;
 use jsonwebtoken::{Algorithm, Header};
@@ -17,7 +17,14 @@ use sparql_endpoint::{AuthConfig, Config, OidcConfig, serve_on_listener};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use turtle::{parse_trig, parse_turtle};
+use turtle::{RdfSyntax, parse_document};
+
+/// Loads `content` the way a `--data` file is loaded: the blank nodes are the
+/// same each time the server starts.
+fn preload(ds: &mut Datastore, content: &str, syntax: RdfSyntax) {
+    let scope = BlankNodeScope::for_document("fixture", content.as_bytes()).unwrap();
+    parse_document(ds, content.as_bytes(), syntax, scope).expect("test fixture must parse");
+}
 
 /// A running test server bound to a random loopback port.
 ///
@@ -57,8 +64,7 @@ impl TestServer {
     pub async fn start_writable_with_rdf_limit(turtle: &str, max_rdf_upload_bytes: usize) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -97,8 +103,7 @@ impl TestServer {
     pub async fn start_writable_with_rml_limit(turtle: &str, max_rml_upload_bytes: usize) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -140,8 +145,7 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -182,8 +186,7 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -227,8 +230,7 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -266,8 +268,7 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -382,8 +383,7 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
-                .expect("test fixture turtle must parse");
+            preload(&mut ds, turtle, RdfSyntax::Turtle);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -548,13 +548,12 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !data.is_empty() {
-            if use_trig {
-                parse_trig(&mut ds, std::io::BufReader::new(data.as_bytes()))
-                    .expect("test fixture trig must parse");
+            let syntax = if use_trig {
+                RdfSyntax::TriG
             } else {
-                parse_turtle(&mut ds, std::io::BufReader::new(data.as_bytes()))
-                    .expect("test fixture turtle must parse");
-            }
+                RdfSyntax::Turtle
+            };
+            preload(&mut ds, data, syntax);
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

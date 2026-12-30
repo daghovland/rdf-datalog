@@ -45,8 +45,8 @@ use aggregates::{
 use components::pattern_repeats_variable;
 use components::{eval_components, eval_components_budgeted};
 use dag_rdf::{
-    Datastore, GraphElement, GraphElementId, RdfLiteral, RdfResource, DEFAULT_GRAPH_ELEMENT_ID,
-    UNION_GRAPH_IRI,
+    BlankNodeScope, Datastore, GraphElement, GraphElementId, RdfLiteral, RdfResource,
+    DEFAULT_GRAPH_ELEMENT_ID, UNION_GRAPH_IRI,
 };
 use expressions::{bind_template_term, eval_expression_value_inner};
 use functions::{graph_element_to_string, literal_to_f64};
@@ -515,31 +515,31 @@ fn execute_inner(
             };
 
             let mut output: HashSet<ResolvedTriple> = HashSet::new();
-            let mut bnode_counter: u32 = 0;
+            let mut new_nodes = BlankNodeScope::fresh();
 
             for sub in &solutions {
-                let mut bnode_map: HashMap<u32, u32> = HashMap::new();
+                let mut blank_nodes = HashMap::new();
                 for tp in &effective_template {
                     let s = bind_template_term(
                         &tp.subject,
                         sub,
                         datastore,
-                        &mut bnode_map,
-                        &mut bnode_counter,
+                        &mut blank_nodes,
+                        &mut new_nodes,
                     );
                     let p = bind_template_term(
                         &tp.predicate,
                         sub,
                         datastore,
-                        &mut bnode_map,
-                        &mut bnode_counter,
+                        &mut blank_nodes,
+                        &mut new_nodes,
                     );
                     let o = bind_template_term(
                         &tp.object,
                         sub,
                         datastore,
-                        &mut bnode_map,
-                        &mut bnode_counter,
+                        &mut blank_nodes,
+                        &mut new_nodes,
                     );
                     if let (Some(s), Some(p), Some(o)) = (s, p, o) {
                         let subject_ok = !matches!(s, GraphElement::GraphLiteral(_));
@@ -660,12 +660,11 @@ fn collect_vars_from_term(term: &Term, vars: &mut Vec<String>) {
 fn is_internal_variable(var: &str) -> bool {
     // `__path_*` — fresh variables introduced for property-path midpoints.
     // `__bn_*` — fresh variables standing in for blank nodes introduced by
-    // the `[...]`/`[]` property-list shorthand (subject or object position;
-    // see `parse_object_term` / `parse_group_graph_pattern_contents` in
-    // `lib.rs`). Neither should ever leak into a `SELECT *` projection: they
+    // a `_:label` or the `[...]`/`[]` property-list shorthand (see
+    // `is_blank_node_variable` in `lib.rs`). Neither should ever leak into a `SELECT *` projection: they
     // don't appear in the query text, so a user has no name to reference
     // them by. See [#201](https://github.com/daghovland/rdf-datalog/issues/201).
-    var.starts_with("__path_") || var.starts_with("__bn_")
+    var.starts_with("__path_") || crate::is_blank_node_variable(var)
 }
 
 /// A pre-resolved `SERVICE` call's lookup key: the exact `(endpoint IRI,

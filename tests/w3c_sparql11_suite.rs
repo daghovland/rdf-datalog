@@ -477,7 +477,7 @@ fn gel_to_srx(el: &GraphElement) -> SrxValue {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(iri))) => SrxValue::Uri(iri.clone()),
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            SrxValue::Bnode(format!("b{}", id))
+            SrxValue::Bnode(id.to_string())
         }
         GraphElement::GraphLiteral(lit) => gel_lit_to_srx(lit),
         // Triple terms in SPARQL comparison require RDF 1.2 support (#143).

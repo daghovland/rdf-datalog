@@ -13,6 +13,7 @@ use super::functions::{
 use super::solutions::solution_row_to_partial;
 use super::*;
 use crate::profile;
+use dag_rdf::BlankNode;
 
 /// Evaluate a SPARQL expression as a boolean filter guard.
 ///
@@ -671,34 +672,31 @@ pub(crate) fn eval_binary_value(
     Some(numeric_lit_to_element(NumericLit::Decimal(result)))
 }
 
-/// Resolve a template term to a concrete `GraphElement`, remapping blank nodes per solution.
+/// Resolve a template term to a concrete `GraphElement`.
+///
+/// A blank node in a template becomes a new node for each solution, so the
+/// caller passes one `blank_nodes` map per solution and one `new_nodes` for the
+/// whole result.
 ///
 /// Returns `None` if the term is an unbound variable (triple is silently skipped).
 pub(crate) fn bind_template_term(
     term: &Term,
     sub: &PartialSub,
     datastore: &Datastore,
-    bnode_map: &mut HashMap<u32, u32>,
-    bnode_counter: &mut u32,
+    blank_nodes: &mut HashMap<String, BlankNode>,
+    new_nodes: &mut BlankNodeScope,
 ) -> Option<GraphElement> {
     match term {
-        Term::Variable(v) => sub.get(v).map(|val| val.resolve(datastore)),
-        Term::Constant(gel) => {
-            if let GraphElement::NodeOrEdge(dag_rdf::RdfResource::AnonymousBlankNode(orig_id)) = gel
-            {
-                // Each solution gets a fresh blank node for each distinct label.
-                let fresh_id = bnode_map.entry(*orig_id).or_insert_with(|| {
-                    let id = *bnode_counter;
-                    *bnode_counter += 1;
-                    id
-                });
-                Some(GraphElement::NodeOrEdge(
-                    dag_rdf::RdfResource::AnonymousBlankNode(*fresh_id),
-                ))
-            } else {
-                Some(gel.clone())
-            }
+        Term::Variable(v) if crate::is_blank_node_variable(v) => {
+            let node = blank_nodes
+                .entry(v.clone())
+                .or_insert_with(|| new_nodes.new_node());
+            Some(GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(
+                *node,
+            )))
         }
+        Term::Variable(v) => sub.get(v).map(|val| val.resolve(datastore)),
+        Term::Constant(gel) => Some(gel.clone()),
         // CONSTRUCT templates containing a triple term are out of scope for
         // phase R3 (#146); skip the triple rather than emit something wrong.
         Term::TripleTerm(_) => None,

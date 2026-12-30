@@ -8,8 +8,8 @@ Contact: hovlanddag@gmail.com
 
 use crate::ingress::{DEFAULT_GRAPH_ELEMENT_ID, GraphElementId, Quad, Triple};
 use crate::{
-    GraphElement, GraphElementManager, IriReference, QuadTable, RdfLiteral, RdfResource,
-    TripleTermKey,
+    BlankNodeScope, GraphElement, GraphElementManager, IriReference, QuadTable, RdfLiteral,
+    RdfResource, TripleTermKey,
 };
 
 /// Top-level RDF dataset store, mirroring DagSemTools.Rdf.Datastore.
@@ -60,7 +60,23 @@ impl Datastore {
         self.resources.add_node_resource(node)
     }
 
-    /// Creates and interns a fresh, uniquely-numbered anonymous blank node.
+    /// Runs `read`, which adds one document to this store, with the blank nodes
+    /// it makes and the labels it looks up taken from `scope`.
+    ///
+    /// Everything that reads or generates RDF with blank node labels has to
+    /// run inside this, or its labels are shared with other documents.
+    pub fn in_blank_node_scope<T>(
+        &mut self,
+        scope: BlankNodeScope,
+        read: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.resources.blank_nodes, scope);
+        let result = read(self);
+        self.resources.blank_nodes = outer;
+        result
+    }
+
+    /// Creates and interns a new blank node, unlike any other.
     pub fn new_anonymous_blank_node(&mut self) -> GraphElementId {
         self.resources.create_unnamed_anon_resource()
     }

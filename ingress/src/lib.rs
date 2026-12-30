@@ -32,13 +32,17 @@ pub use namespaces::*;
 mod network_policy;
 pub use network_policy::NetworkPolicy;
 
+/// Blank nodes and the document scopes that make them.
+mod blank_node;
+pub use blank_node::{BlankNode, BlankNodeScope};
+
 /// An RDF resource: a named IRI node or an anonymous blank node.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Eq, Ord, Hash)]
 pub enum RdfResource {
     /// A named resource identified by an IRI.
     Iri(IriReference),
-    /// A blank node identified by its assigned numeric ID.
-    AnonymousBlankNode(u32),
+    /// A blank node.
+    AnonymousBlankNode(BlankNode),
 }
 
 impl fmt::Display for RdfResource {
@@ -51,7 +55,7 @@ impl fmt::Display for RdfResource {
                     write!(f, "<{}>", iri)
                 }
             }
-            RdfResource::AnonymousBlankNode(id) => write!(f, "_:({})", id),
+            RdfResource::AnonymousBlankNode(node) => write!(f, "_:{node}"),
         }
     }
 }

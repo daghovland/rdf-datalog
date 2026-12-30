@@ -67,7 +67,7 @@ pub(crate) fn graph_element_to_json(store: &Datastore, el: &GraphElement) -> Val
             json!({ "type": "uri", "value": iri.0 })
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            json!({ "type": "bnode", "value": format!("b{}", id) })
+            json!({ "type": "bnode", "value": id.to_string() })
         }
         GraphElement::GraphLiteral(lit) => literal_to_json(lit),
         GraphElement::TripleTerm(k) => {

@@ -415,7 +415,7 @@ fn fmt_iri(iri: &FullIri) -> String {
 fn fmt_individual(ind: &Individual) -> String {
     match ind {
         Individual::NamedIndividual(iri) => fmt_iri(iri),
-        Individual::AnonymousIndividual(id) => format!("_:b{id}"),
+        Individual::AnonymousIndividual(id) => format!("_:{id}"),
     }
 }
 
@@ -512,7 +512,7 @@ fn fmt_graph_element_as_subject_or_value(ge: &ingress::GraphElement) -> Option<S
             Some(format!("<{}>", iri.0))
         }
         ingress::GraphElement::NodeOrEdge(ingress::RdfResource::AnonymousBlankNode(id)) => {
-            Some(format!("_:b{id}"))
+            Some(format!("_:{id}"))
         }
         ingress::GraphElement::GraphLiteral(lit) => Some(fmt_rdf_literal(lit)),
         ingress::GraphElement::TripleTerm(_) => {

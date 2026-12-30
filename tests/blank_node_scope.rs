@@ -132,7 +132,6 @@ fn same_label_within_one_file_is_one_node() {
 // ── Different documents, different nodes (#932) ───────────────────────────────
 
 #[test]
-#[ignore = "files share blank nodes: https://github.com/daghovland/rdf-datalog/issues/932"]
 fn same_label_in_two_rdf_files_is_two_nodes() {
     for ext in ["ttl", "trig", "nt", "nq"] {
         let ds = load(&[(&format!("c.{ext}"), RDF_C), (&format!("e.{ext}"), RDF_E)]);
@@ -145,7 +144,6 @@ fn same_label_in_two_rdf_files_is_two_nodes() {
 }
 
 #[test]
-#[ignore = "files share blank nodes: https://github.com/daghovland/rdf-datalog/issues/932"]
 fn anonymous_individuals_in_two_owl_files_are_two_nodes() {
     for (syntax, c, e) in [
         ("omn", omn(&[("x", "C")]), omn(&[("y", "E")])),
@@ -177,7 +175,6 @@ Individual: :d
 ";
 
 #[test]
-#[ignore = "rules use another node: https://github.com/daghovland/rdf-datalog/issues/931"]
 fn rules_from_an_owl_file_use_the_same_node_as_its_facts() {
     let ds = reason(&[("o.omn", &format!("{OMN_HEADER}{HAS_VALUE_OMN}"))]);
     assert!(ask(&ds, ":d :p ?x"), "the rule fires");
@@ -188,7 +185,6 @@ fn rules_from_an_owl_file_use_the_same_node_as_its_facts() {
 }
 
 #[test]
-#[ignore = "rules use another node: https://github.com/daghovland/rdf-datalog/issues/931"]
 fn rules_from_an_rdf_file_use_the_same_node_as_its_facts() {
     let ds = reason(&[(
         "o.ttl",
@@ -207,7 +203,6 @@ fn rules_from_an_rdf_file_use_the_same_node_as_its_facts() {
 /// OWL parsers number anonymous individuals from 0, which must not be
 /// mistaken for an RDF blank node that happens to be labelled `0`.
 #[test]
-#[ignore = "rules use another node: https://github.com/daghovland/rdf-datalog/issues/931"]
 fn rules_do_not_pick_up_a_node_from_an_unrelated_file() {
     let ds = reason(&[
         ("other.ttl", "@prefix : <http://ex.org/> . :b :p _:0 ."),
@@ -222,7 +217,6 @@ fn rules_do_not_pick_up_a_node_from_an_unrelated_file() {
 /// Annotations on an anonymous individual describe that individual, in the
 /// full OWL to RDF translation too.
 #[test]
-#[ignore = "annotations use another node: https://github.com/daghovland/rdf-datalog/issues/931"]
 fn annotation_on_an_anonymous_individual_stays_on_its_node() {
     let ontology = owl_functional_parser::parse(
         "Prefix(:=<http://ex.org/>)
@@ -246,12 +240,37 @@ fn annotation_on_an_anonymous_individual_stays_on_its_node() {
     );
 }
 
+/// The changelog refers to the nodes of `--data` files, which are read again at
+/// every start.
+#[test]
+fn an_unchanged_file_has_the_same_nodes_at_the_next_start() {
+    for (name, content) in [("a.ttl", RDF_C.to_owned()), ("a.omn", omn(&[("x", "C")]))] {
+        let (_dir, paths) = write_files(&[(name, &content)]);
+        let node = || {
+            let mut ds = Datastore::new(100);
+            load_file(&mut ds, &paths[0]).unwrap();
+            match query(&ds, "SELECT ?x { ?x a :C }") {
+                QueryResult::Select(result) => result.rows[0]["x"].clone(),
+                _ => panic!("SELECT did not return rows"),
+            }
+        };
+        let first_start = node();
+        assert_eq!(first_start, node(), "{name}");
+
+        std::fs::write(&paths[0], content + "\n").unwrap();
+        assert_ne!(
+            first_start,
+            node(),
+            "{name}: the file is another document now"
+        );
+    }
+}
+
 // ── Blank nodes made by queries ───────────────────────────────────────────────
 
 /// SPARQL 1.1 §4.1.4: a blank node in a query pattern is a variable, not a
 /// reference to a node with that label.
 #[test]
-#[ignore = "label is read as a constant: https://github.com/daghovland/rdf-datalog/issues/934"]
 fn blank_node_label_in_a_query_pattern_matches_like_a_variable() {
     let ds = load(&[("a.ttl", "@prefix : <http://ex.org/> . :a :p :b .")]);
     assert!(ask(&ds, "_:x :p ?o"));
@@ -260,7 +279,6 @@ fn blank_node_label_in_a_query_pattern_matches_like_a_variable() {
 /// Nodes made by a `CONSTRUCT` template are new (SPARQL 1.1 §16.2), so they
 /// differ from the stored nodes copied into the same result.
 #[test]
-#[ignore = "template nodes are numbered from 0: https://github.com/daghovland/rdf-datalog/issues/933"]
 fn construct_template_node_differs_from_stored_nodes() {
     let ds = load(&[(
         "a.ttl",

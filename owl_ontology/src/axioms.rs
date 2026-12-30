@@ -8,7 +8,7 @@ Contact: hovlanddag@gmail.com
 
 //! Rust representation of OWL 2, following <https://www.w3.org/TR/2012/REC-owl2-syntax-20121211>.
 
-use ingress::{GraphElement, IriReference};
+use ingress::{BlankNode, GraphElement, IriReference};
 use num_bigint::BigInt;
 
 /// A fully-qualified IRI (the only IRI form used in OWL 2 functional syntax).
@@ -33,8 +33,8 @@ pub type Class = Iri;
 pub enum Individual {
     /// An individual identified by an IRI.
     NamedIndividual(Iri),
-    /// An individual identified only by an anonymous numeric ID (blank node).
-    AnonymousIndividual(u32),
+    /// An individual identified only by a blank node.
+    AnonymousIndividual(BlankNode),
 }
 
 /// The value side of an `Annotation`.
@@ -132,8 +132,8 @@ pub enum DataRange {
 pub enum ObjectPropertyExpression {
     /// A named object property.
     NamedObjectProperty(ObjectProperty),
-    /// An anonymous object property, identified by a numeric ID.
-    AnonymousObjectProperty(u32),
+    /// An anonymous object property, identified by a blank node.
+    AnonymousObjectProperty(BlankNode),
     /// The inverse of an object property expression.
     InverseObjectProperty(Box<ObjectPropertyExpression>),
     /// A chain of object property expressions (property chain axiom).
@@ -154,8 +154,8 @@ pub enum SubPropertyExpression {
 pub enum ClassExpression {
     /// A named class.
     ClassName(Class),
-    /// An anonymous class, identified by a numeric ID.
-    AnonymousClass(u32),
+    /// An anonymous class, identified by a blank node.
+    AnonymousClass(BlankNode),
     /// Union of class expressions.
     ObjectUnionOf(Vec<ClassExpression>),
     /// Intersection of class expressions.

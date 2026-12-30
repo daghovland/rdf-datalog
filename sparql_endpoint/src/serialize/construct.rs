@@ -40,7 +40,7 @@ fn subject_term(store: &Datastore, elem: &GraphElement) -> Option<String> {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => {
             Some(format!("<{}>", escape_iri(&iri.0)))
         }
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:b{id}")),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:{id}")),
         // Literals cannot be a subject (RDF data model), triple term or not.
         GraphElement::GraphLiteral(_) => None,
         // RDF 1.2 embedded triple. Epic: #143.
@@ -62,7 +62,7 @@ fn object_term(store: &Datastore, elem: &GraphElement) -> Option<String> {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => {
             Some(format!("<{}>", escape_iri(&iri.0)))
         }
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:b{id}")),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:{id}")),
         GraphElement::GraphLiteral(lit) => Some(format_literal(lit)),
         // RDF 1.2 embedded triple ("triple term"). Epic: #143.
         GraphElement::TripleTerm(key) => triple_term_term(store, key),

@@ -92,7 +92,7 @@ pub fn iri_string(ds: &Datastore, id: GraphElementId) -> Option<String> {
 pub fn element_display(ds: &Datastore, id: GraphElementId) -> String {
     match ds.resources.get_graph_element(id) {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => iri.0.clone(),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => format!("_:b{n}"),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => format!("_:{n}"),
         GraphElement::GraphLiteral(lit) => turtle::format_literal(lit),
         // Triple terms: display using the Debug representation of the key IDs (#143).
         GraphElement::TripleTerm(k) => format!("<<( {} {} {} )>>", k.subject, k.predicate, k.obj),

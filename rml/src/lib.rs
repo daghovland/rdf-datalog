@@ -11,7 +11,7 @@ pub mod translate;
 
 use std::path::Path;
 
-use dag_rdf::Datastore;
+use dag_rdf::{BlankNodeScope, Datastore};
 
 /// Maximum bytes read from any single RML source file. See [#86](https://github.com/daghovland/rdf-datalog/issues/86).
 pub const MAX_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
@@ -137,10 +137,24 @@ pub enum RmlError {
     },
 }
 
+/// Runs the mapping in `mapping_path` and adds the generated triples to
+/// `datastore`. Within one run, equal blank node labels are the same node.
 pub fn apply_rml_mapping(
     mapping_path: &Path,
     base_dir: &Path,
     datastore: &mut Datastore,
+) -> Result<(), RmlError> {
+    apply_rml_mapping_in_scope(mapping_path, base_dir, datastore, BlankNodeScope::fresh())
+}
+
+/// Like [`apply_rml_mapping`], but takes the blank nodes from `scope`. Only
+/// needed for a mapping that is run more than once, see
+/// [`BlankNodeScope::for_document`].
+pub fn apply_rml_mapping_in_scope(
+    mapping_path: &Path,
+    base_dir: &Path,
+    datastore: &mut Datastore,
+    scope: BlankNodeScope,
 ) -> Result<(), RmlError> {
     let mapping = loader::load_mapping(mapping_path)?;
     // Validate all logical source paths upfront — even mappings with no
@@ -150,7 +164,9 @@ pub fn apply_rml_mapping(
     validate_mapping_sources(&mapping, base_dir)?;
     let plans = translate::translate(&mapping)?;
     let plans = optimizer::constant_fold(plans);
-    engine::execute(&plans, base_dir, datastore)
+    datastore.in_blank_node_scope(scope, |datastore| {
+        engine::execute(&plans, base_dir, datastore)
+    })
 }
 
 /// Validate that every logical source path in `mapping` is confined to `base_dir`.

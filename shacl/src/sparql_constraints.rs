@@ -244,7 +244,7 @@ pub(crate) fn run_ask(query: &Query, store: &Datastore) -> Result<bool, String> 
 pub(crate) fn ge_display(e: &GraphElement) -> String {
     match e {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => iri.0.clone(),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => format!("_:b{n}"),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => format!("_:{n}"),
         GraphElement::GraphLiteral(lit) => turtle::format_literal(lit),
         GraphElement::TripleTerm(k) => format!("<<( {} {} {} )>>", k.subject, k.predicate, k.obj),
     }

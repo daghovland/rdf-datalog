@@ -43,7 +43,7 @@ Contact: hovlanddag@gmail.com
 //! [#904](https://github.com/daghovland/rdf-datalog/issues/904)).
 
 use dag_rdf::{
-    Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
+    BlankNode, Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
     ingress::{DEFAULT_GRAPH_ELEMENT_ID, Quad},
 };
 use ingress::{
@@ -76,7 +76,14 @@ const QUAD_LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("quad_log");
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum ElementRepr {
     Iri(String),
+    /// A blank node written before nodes had a scope. No longer written, except
+    /// as a placeholder for triple terms (#143).
     Blank(u32),
+    /// A blank node: the scope of its document, and its number there.
+    ScopedBlank {
+        scope: u64,
+        local: u32,
+    },
     /// Plain string literal (`xsd:string`).
     LiteralPlain(String),
     /// Language-tagged literal (`rdf:langString`), optionally carrying an
@@ -733,7 +740,12 @@ pub fn clear_graph_entry(
 pub fn to_repr(el: &GraphElement) -> ElementRepr {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => ElementRepr::Iri(iri.0.clone()),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => ElementRepr::Blank(*n),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(node)) => {
+            ElementRepr::ScopedBlank {
+                scope: node.scope(),
+                local: node.local(),
+            }
+        }
         GraphElement::GraphLiteral(lit) => lit_to_repr(lit),
         // Triple terms: persistence support tracked in #143; emit as blank node placeholder.
         GraphElement::TripleTerm(k) => ElementRepr::Blank(k.subject),
@@ -800,7 +812,12 @@ fn from_repr(repr: &ElementRepr) -> GraphElement {
         ElementRepr::Iri(iri) => {
             GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(iri.clone())))
         }
-        ElementRepr::Blank(n) => GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(*n)),
+        ElementRepr::Blank(n) => {
+            GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(BlankNode::unscoped(*n)))
+        }
+        ElementRepr::ScopedBlank { scope, local } => GraphElement::NodeOrEdge(
+            RdfResource::AnonymousBlankNode(BlankNode::from_parts(*scope, *local)),
+        ),
         ElementRepr::LiteralPlain(s) => {
             GraphElement::GraphLiteral(RdfLiteral::LiteralString(s.clone()))
         }
@@ -1145,7 +1162,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.redb");
 
-        let blank = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(42));
+        let blank = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(
+            BlankNode::from_parts(u64::MAX, 42),
+        ));
 
         {
             let mut cl = QuadChangelog::open(&db_path).unwrap();
@@ -1287,6 +1306,19 @@ mod tests {
             other => panic!("expected InsertQuad, got {other:?}"),
         }
         assert_eq!(entry_dataset(&entry), Some("ds"));
+    }
+
+    /// Blank nodes written before nodes had a scope: equal numbers are the same
+    /// node, and unlike any node made now.
+    #[test]
+    fn blank_nodes_from_before_scopes_are_kept_apart_from_new_ones() {
+        let old = |json| from_repr(&serde_json::from_str(json).unwrap());
+        assert_eq!(old(r#"{"Blank":1}"#), old(r#"{"Blank":1}"#));
+        assert_ne!(old(r#"{"Blank":1}"#), old(r#"{"Blank":2}"#));
+
+        let new = dag_rdf::BlankNodeScope::fresh().new_node();
+        let new = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(new));
+        assert_ne!(old(r#"{"Blank":1}"#), new);
     }
 
     /// A whole redb table written by a pre-#670 build (rows with no `dataset`

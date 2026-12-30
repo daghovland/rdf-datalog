@@ -93,9 +93,7 @@ fn individual_to_id(
         Individual::NamedIndividual(FullIri(iri)) => {
             resources.add_node_resource(RdfResource::Iri(iri.clone()))
         }
-        Individual::AnonymousIndividual(anon_id) => {
-            resources.get_or_create_named_anon_resource(format!("{}", anon_id))
-        }
+        Individual::AnonymousIndividual(node) => resources.add_blank_node(*node),
     }
 }
 
@@ -134,7 +132,7 @@ fn get_single_role_pattern(
             Some(get_role_pattern(role_id, subject_var, object_var))
         }
         ObjectPropertyExpression::AnonymousObjectProperty(id) => {
-            let role_id = resources.add_node_resource(RdfResource::AnonymousBlankNode(*id));
+            let role_id = resources.add_blank_node(*id);
             Some(get_role_pattern(role_id, subject_var, object_var))
         }
         ObjectPropertyExpression::InverseObjectProperty(inner) => {
@@ -174,7 +172,7 @@ fn get_single_obj_value_pattern(
             ))
         }
         ObjectPropertyExpression::AnonymousObjectProperty(id) => {
-            let role_id = resources.add_node_resource(RdfResource::AnonymousBlankNode(*id));
+            let role_id = resources.add_blank_node(*id);
             Some(get_role_value_pattern(
                 resources,
                 role_id,
@@ -193,7 +191,7 @@ fn get_single_obj_value_pattern(
                 ))
             }
             ObjectPropertyExpression::AnonymousObjectProperty(id) => {
-                let role_id = resources.add_node_resource(RdfResource::AnonymousBlankNode(*id));
+                let role_id = resources.add_blank_node(*id);
                 let obj_id = individual_to_id(resources, individual);
                 Some(get_default_graph_pattern(
                     Term::Resource(obj_id),

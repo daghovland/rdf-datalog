@@ -104,7 +104,7 @@ fn resource_to_subject(resource: &RdfResource) -> NamedOrBlankNode {
             NamedOrBlankNode::NamedNode(NamedNode::new_unchecked(iri.0.clone()))
         }
         RdfResource::AnonymousBlankNode(id) => {
-            NamedOrBlankNode::BlankNode(BlankNode::new_unchecked(format!("b{id}")))
+            NamedOrBlankNode::BlankNode(BlankNode::new_unchecked(id.to_string()))
         }
     }
 }
@@ -113,7 +113,7 @@ fn resource_to_term(resource: &RdfResource) -> Term {
     match resource {
         RdfResource::Iri(iri) => Term::NamedNode(NamedNode::new_unchecked(iri.0.clone())),
         RdfResource::AnonymousBlankNode(id) => {
-            Term::BlankNode(BlankNode::new_unchecked(format!("b{id}")))
+            Term::BlankNode(BlankNode::new_unchecked(id.to_string()))
         }
     }
 }
@@ -209,7 +209,7 @@ fn element_to_graph_name(element: &GraphElement) -> Option<GraphName> {
             NamedNode::new_unchecked(iri.0.clone()),
         )),
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(
-            GraphName::BlankNode(BlankNode::new_unchecked(format!("bg{id}"))),
+            GraphName::BlankNode(BlankNode::new_unchecked(id.to_string())),
         ),
         // Literals and triple terms cannot be graph names (#143).
         GraphElement::GraphLiteral(_) | GraphElement::TripleTerm(_) => None,
@@ -319,9 +319,7 @@ mod tests {
 
     // Intern a blank node by name and return its ID.
     fn blank_in(store: &mut Datastore, name: &str) -> GraphElementId {
-        store
-            .resources
-            .get_or_create_named_anon_resource(name.to_owned())
+        store.resources.get_or_create_named_anon_resource(name)
     }
 
     /// Dataset with no blank nodes → deterministic N-Quads (sorted lex).

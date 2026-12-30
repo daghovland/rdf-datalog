@@ -14,7 +14,7 @@ mod serialize;
 pub use loader::{DocumentLoader, StaticDocumentLoader};
 
 use dag_rdf::{Datastore, GraphElementId, IriReference, RdfLiteral, RdfResource, Triple};
-use ingress::NetworkPolicy;
+use ingress::{BlankNodeScope, NetworkPolicy};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -435,7 +435,9 @@ pub fn parse_jsonld<R: Read>(
         network,
         ..Context::default()
     };
-    process_document(datastore, &value, &ctx, None)
+    datastore.in_blank_node_scope(BlankNodeScope::fresh(), |datastore| {
+        process_document(datastore, &value, &ctx, None)
+    })
 }
 
 /// Parse JSON-LD data from `reader` into `datastore`, using `loader` to
@@ -468,7 +470,9 @@ pub fn parse_jsonld_with_loader<R: Read>(
         loader: Some(loader),
         ..Context::default()
     };
-    process_document(datastore, &value, &ctx, None)
+    datastore.in_blank_node_scope(BlankNodeScope::fresh(), |datastore| {
+        process_document(datastore, &value, &ctx, None)
+    })
 }
 
 pub fn serialize_jsonld(ds: &Datastore) -> String {
@@ -1125,8 +1129,7 @@ fn is_blank_node_id(s: &str) -> bool {
 /// to the same label within this parse.
 fn intern_blank_node(ds: &mut Datastore, id: &str) -> GraphElementId {
     let label = id.strip_prefix("_:").unwrap_or(id);
-    ds.resources
-        .get_or_create_named_anon_resource(label.to_owned())
+    ds.resources.get_or_create_named_anon_resource(label)
 }
 
 fn add_to_graph(

@@ -26,6 +26,7 @@ Contact: hovlanddag@gmail.com
 //! serializer (no entity-grouping pass — see the plan doc), so fixtures with
 //! more than one anonymous individual are not avoided here.
 
+use ingress::BlankNodeScope;
 use owl_ontology::Axiom;
 use std::collections::HashSet;
 
@@ -33,10 +34,15 @@ use std::collections::HashSet;
 /// asserts the axiom sets of the original and round-tripped ontologies are
 /// equal. Returns the serialized text so callers can add extra assertions.
 fn assert_roundtrip(input: &str) -> String {
-    let onto = owl_functional_parser::parse(input).unwrap_or_else(|e| panic!("parse failed: {e}"));
+    // Numbers the anonymous individuals of both texts in the same way.
+    let parse = |text: &str| {
+        let scope = BlankNodeScope::for_document("round trip", std::io::empty()).unwrap();
+        owl_functional_parser::parse_in_scope(text, scope)
+    };
+    let onto = parse(input).unwrap_or_else(|e| panic!("parse failed: {e}"));
     let original: HashSet<Axiom> = onto.axioms.iter().cloned().collect();
     let text = owl_functional_parser::serialize(&onto);
-    let reparsed = owl_functional_parser::parse(&text)
+    let reparsed = parse(&text)
         .unwrap_or_else(|e| panic!("re-parse of serialized output failed: {e}\n---\n{text}"));
     let round_tripped: HashSet<Axiom> = reparsed.axioms.into_iter().collect();
     assert_eq!(

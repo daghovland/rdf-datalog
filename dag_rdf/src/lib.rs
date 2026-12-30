@@ -22,7 +22,8 @@ pub use crate::ingress::*;
 pub use crate::quadtable::QuadTable;
 pub use crate::query::{QuadPattern, Term};
 pub use ::ingress::{
-    BaseDirection, GraphElement, IriReference, RdfLiteral, RdfResource, TripleTermKey,
+    BaseDirection, BlankNode, BlankNodeScope, GraphElement, IriReference, RdfLiteral, RdfResource,
+    TripleTermKey,
 };
 
 use std::collections::HashMap;
@@ -36,10 +37,9 @@ pub struct GraphElementManager {
     pub resource_list: Vec<GraphElement>,
     /// Number of elements interned so far, including the default graph.
     pub resource_count: u32,
-    /// Number of anonymous (blank node) resources created so far.
-    pub anon_resource_count: u32,
-    /// Maps a namespaced blank-node name to its assigned `GraphElementId`.
-    pub anon_resource_map: HashMap<String, GraphElementId>,
+    /// Makes the blank nodes of the document now being read into the store, or
+    /// of the store itself between documents.
+    blank_nodes: BlankNodeScope,
 }
 
 impl GraphElementManager {
@@ -58,8 +58,7 @@ impl GraphElementManager {
             resource_map,
             resource_list,
             resource_count: 1, // 0 is the default graph
-            anon_resource_count: 0,
-            anon_resource_map: HashMap::new(),
+            blank_nodes: BlankNodeScope::fresh(),
         }
     }
 
@@ -85,11 +84,6 @@ impl GraphElementManager {
             Some(RdfResource::Iri(i)) => Some(i),
             _ => None,
         }
-    }
-
-    /// Clears the blank-node name → ID map, so subsequent parses start a fresh scope.
-    pub fn reset_blank_nodes_map(&mut self) {
-        self.anon_resource_map.clear();
     }
 
     /// Returns the IDs of all interned resources that are named IRIs.
@@ -129,22 +123,22 @@ impl GraphElementManager {
         self.add_resource(GraphElement::NodeOrEdge(node_resource))
     }
 
-    /// Creates and interns a fresh, uniquely-numbered anonymous blank node.
-    pub fn create_unnamed_anon_resource(&mut self) -> GraphElementId {
-        self.anon_resource_count += 1;
-        let new_anon_resource = RdfResource::AnonymousBlankNode(self.anon_resource_count);
-        self.add_node_resource(new_anon_resource)
+    /// Interns an existing blank node, returning its `GraphElementId`.
+    pub fn add_blank_node(&mut self, node: BlankNode) -> GraphElementId {
+        self.add_node_resource(RdfResource::AnonymousBlankNode(node))
     }
 
-    /// Returns the ID for the blank node named `name`, creating one if it does not yet exist.
-    pub fn get_or_create_named_anon_resource(&mut self, name: String) -> GraphElementId {
-        if let Some(&id) = self.anon_resource_map.get(&name) {
-            id
-        } else {
-            let id = self.create_unnamed_anon_resource();
-            self.anon_resource_map.insert(name, id);
-            id
-        }
+    /// Creates and interns a new blank node, unlike any other.
+    pub fn create_unnamed_anon_resource(&mut self) -> GraphElementId {
+        let node = self.blank_nodes.new_node();
+        self.add_blank_node(node)
+    }
+
+    /// Returns the ID of the blank node that `label` stands for in the current
+    /// document (see [`Datastore::in_blank_node_scope`]).
+    pub fn get_or_create_named_anon_resource(&mut self, label: &str) -> GraphElementId {
+        let node = self.blank_nodes.node_for_label(label);
+        self.add_blank_node(node)
     }
 
     /// Resolves a `Triple` of IDs to a `TripleResource` of full `GraphElement`s.

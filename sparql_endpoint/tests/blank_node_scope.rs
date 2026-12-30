@@ -54,7 +54,6 @@ async fn ask(server: &TestServer, pattern: &str) -> bool {
 
 /// SPARQL 1.1 Update §3.1.1: blank nodes in `INSERT DATA` are new nodes.
 #[tokio::test]
-#[ignore = "requests share blank nodes: https://github.com/daghovland/rdf-datalog/issues/905"]
 async fn same_label_in_two_insert_data_requests_is_two_nodes() {
     let server = TestServer::start_writable("").await;
     update(&server, "INSERT DATA { _:b a :C }").await;
@@ -64,7 +63,6 @@ async fn same_label_in_two_insert_data_requests_is_two_nodes() {
 }
 
 #[tokio::test]
-#[ignore = "requests share blank nodes: https://github.com/daghovland/rdf-datalog/issues/905"]
 async fn same_label_in_two_graph_store_uploads_is_two_nodes() {
     let server = TestServer::start_writable("").await;
     post_turtle(&server, "_:b a :C .").await;
@@ -76,7 +74,6 @@ async fn same_label_in_two_graph_store_uploads_is_two_nodes() {
 /// SPARQL 1.1 Update §3.1.3: a blank node in an `INSERT` template is a new
 /// node for each solution.
 #[tokio::test]
-#[ignore = "template nodes are one fixed node: https://github.com/daghovland/rdf-datalog/issues/933"]
 async fn insert_template_makes_a_new_node_for_each_solution() {
     let server = TestServer::start_writable(
         "<http://ex.org/a> a <http://ex.org/C> . <http://ex.org/b> a <http://ex.org/C> .",
@@ -88,7 +85,6 @@ async fn insert_template_makes_a_new_node_for_each_solution() {
 }
 
 #[tokio::test]
-#[ignore = "BNODE() ignores the store: https://github.com/daghovland/rdf-datalog/issues/933"]
 async fn bnode_function_in_an_update_makes_a_node_unlike_any_stored_one() {
     // More stored nodes than any other test in this file makes with BNODE(),
     // so a counter that ignores the store is sure to hit one of them.
@@ -109,7 +105,6 @@ async fn bnode_function_in_an_update_makes_a_node_unlike_any_stored_one() {
 
 /// A node made after a restart must not reuse the identity of a replayed one.
 #[tokio::test]
-#[ignore = "replayed numbers are reused: https://github.com/daghovland/rdf-datalog/issues/905"]
 async fn new_node_after_restart_differs_from_replayed_nodes() {
     let dir = tempfile::tempdir().unwrap();
     let server = TestServer::start_writable_persistent("", dir.path()).await;
