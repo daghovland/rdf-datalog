@@ -137,17 +137,17 @@ Goal: fast RDF triplestore with native OWL-RL reasoning over datalog, JSON-LD 1.
 
 Update this document if architecture changes. Update relevant elements in README.md.
 
-What the code doesn't make obvious:
+What the code doesn't make obvious (design choices are in the [decision log](backlog/decisions/)):
 
 - **Interning:** all graph elements go through `GraphElementManager` (`GraphElement` → `GraphElementId`, a `u32`). Triples and quads hold only IDs. ID 0 is always the default graph (`urn:x-arq:DefaultGraph`).
-- **Blank nodes:** intern anonymous individuals via `GraphElementManager::get_or_create_named_anon_resource`, so they share the RDF blank-node counter and can't collide with ingested blank nodes ([#183](https://github.com/daghovland/rdf-datalog/issues/183)).
+- **Blank nodes:** read decision 43 before interning anonymous individuals; use `GraphElementManager::get_or_create_named_anon_resource` with a prefixed name.
 - **ABox axioms** from frame-based syntaxes have no RDF-quad stage: `owl2rl2datalog::assert_abox` materialises them, `owl2datalog` compiles only rules. Non-atomic class/property expressions in assertions are skipped with a `log::warn!`.
-- **`turtle` crate** covers Turtle, TriG, N-Triples, N-Quads and RDF/XML despite its name ([why](docs/plans/RDFXML_PARSER_PLAN.md)). There is no RDF/XML serializer.
-- **`.owl` files** are content-sniffed: they are OWL/XML only when `owl_xml_parser::looks_like_owl_xml` finds an `<Ontology>` root. This repo's `tests/testdata/*.owl` fixtures are Turtle.
-- **SPARQL relative IRIs** with no base are kept verbatim rather than erroring; some W3C suite fixtures rely on this ([#217](https://github.com/daghovland/rdf-datalog/issues/217)).
-- **SWRL rules** live in `Ontology.rules`, not in `Axiom`, since SWRL is a separate W3C submission. `ObjectPropertyAtom(ObjectInverseOf(P), x, y)` is represented by swapping the arguments onto `P`.
+- **`turtle` crate** covers Turtle, TriG, N-Triples, N-Quads and RDF/XML despite its name (decision 45). There is no RDF/XML serializer.
+- **`.owl` files** in `tests/testdata/` are Turtle, not OWL/XML (decision 46).
+- **SPARQL relative IRIs** with no base: see decision 44.
+- **SWRL rules:** see decision 47. `ObjectPropertyAtom(ObjectInverseOf(P), x, y)` is represented by swapping the arguments onto `P`.
 - **`AnnotationAssertion`** subject/value are lowered to `ingress::GraphElement`, not a dedicated IRI/individual enum.
-- **OWL syntax parsers** all produce `owl_ontology::Ontology`. Supported grammar subsets: [Manchester](docs/plans/MANCHESTER_SYNTAX_PLAN.md), [Functional-Style](docs/plans/OWL_FUNCTIONAL_SYNTAX_PARSER_PLAN.md), [OWL/XML](docs/plans/OWL_XML_PLAN.md) (parsing only). Graph Store content negotiation for Manchester is deferred to [#291](https://github.com/daghovland/rdf-datalog/issues/291).
+- **OWL syntax parsers** (decision 48): supported grammar subsets: [Manchester](docs/plans/MANCHESTER_SYNTAX_PLAN.md), [Functional-Style](docs/plans/OWL_FUNCTIONAL_SYNTAX_PARSER_PLAN.md), [OWL/XML](docs/plans/OWL_XML_PLAN.md) (parsing only). Graph Store content negotiation for Manchester is deferred to [#291](https://github.com/daghovland/rdf-datalog/issues/291).
 
 ## Integration tests
 
