@@ -10,7 +10,7 @@
 # Decision log entry (#844). How the log works is itself decided in
 # decisions 1-3; see also the provenance-check skill and
 # backlog/ontology/MODELING_NOTES.md.
-# Records a choice already made in the code, moved here from CLAUDE.md.
+# States the intended rule; the code does not follow it yet (#931, #932).
 # Proposed by the agent that wrote PR #930; Dag accepts it by merging.
 
 session:claudeOpus56 a prov:SoftwareAgent ;
@@ -18,8 +18,8 @@ session:claudeOpus56 a prov:SoftwareAgent ;
 
 decision:43 a bl:Decision ;
     bl:decisionNumber 43 ;
-    bl:decisionText "OWL anonymous individuals are interned by a namespaced name through GraphElementManager's shared blank-node counter, never by an OWL parser's own numbering, so they cannot collide with blank nodes ingested from RDF." ;
-    bl:decisionRationale "Reusing the raw number silently merged an anonymous individual with an unrelated blank node, and an unprefixed name can match a blank-node label from an RDF file." ;
+    bl:decisionText "An anonymous individual or blank node is scoped to its source document: within one document, its OWL and RDF representations are the same node, and nodes from different documents are never merged." ;
+    bl:decisionRationale "RDF and OWL 2 both scope these labels to a document. Sharing one blank-node counter prevents clashing numbers, but does not by itself keep documents apart or keep facts and rules on the same node." ;
     bl:decidedAt "2026-12-30T08:15:13Z"^^xsd:dateTime ;
     prov:wasAttributedTo session:claudeOpus56 ;
-    bl:decisionRelatesTo ghissues:183, ghpull:930 .
+    bl:decisionRelatesTo ghissues:183, ghissues:905, ghissues:931, ghissues:932, ghpull:930 .

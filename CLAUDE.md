@@ -140,7 +140,7 @@ Update this document if architecture changes. Update relevant elements in README
 What the code doesn't make obvious (design choices are in the [decision log](backlog/decisions/)):
 
 - **Interning:** all graph elements go through `GraphElementManager` (`GraphElement` → `GraphElementId`, a `u32`). Triples and quads hold only IDs. ID 0 is always the default graph (`urn:x-arq:DefaultGraph`).
-- **Blank nodes:** read decision 43 before interning anonymous individuals; use `GraphElementManager::get_or_create_named_anon_resource` with a prefixed name.
+- **Blank nodes and anonymous individuals** are scoped to their document (decision 43). The code does not follow this everywhere yet: [#931](https://github.com/daghovland/rdf-datalog/issues/931), [#932](https://github.com/daghovland/rdf-datalog/issues/932), [#905](https://github.com/daghovland/rdf-datalog/issues/905).
 - **ABox axioms** from frame-based syntaxes have no RDF-quad stage: `owl2rl2datalog::assert_abox` materialises them, `owl2datalog` compiles only rules. Non-atomic class/property expressions in assertions are skipped with a `log::warn!`.
 - **`turtle` crate** covers Turtle, TriG, N-Triples, N-Quads and RDF/XML despite its name (decision 45). There is no RDF/XML serializer.
 - **`.owl` files** in `tests/testdata/` are Turtle, not OWL/XML (decision 46).
