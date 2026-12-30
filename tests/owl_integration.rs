@@ -819,16 +819,40 @@ fn reason_over(ttl: &str) -> Datastore {
     ds
 }
 
-/// `ex:c` is typed `owl:Thing` explicitly: under the old fallback the node
-/// became `owl:Thing`, and `owl:Thing ⊑ ex:B` then made `ex:c` an `ex:B`.
+/// The triple is present and was derived by the reasoner, not asserted.
+fn has_derived_triple(ds: &Datastore, subj: &str, pred: &str, obj: &str) -> bool {
+    let id = |iri: &str| {
+        ds.resources
+            .resource_map
+            .get(&GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(
+                iri.to_string(),
+            ))))
+            .copied()
+    };
+    match (id(subj), id(pred), id(obj)) {
+        (Some(subject), Some(predicate), Some(obj)) => {
+            let quad = dag_rdf::Quad {
+                triple_id: dag_rdf::DEFAULT_GRAPH_ELEMENT_ID,
+                subject,
+                predicate,
+                obj,
+            };
+            ds.named_graphs.contains(&quad) && !ds.named_graphs.is_extensional(&quad)
+        }
+        _ => false,
+    }
+}
+
+/// `owl:oneOf ( ex:a ex:b ) rdfs:subClassOf ex:B` makes `ex:a` and `ex:b`
+/// (derived) members of `ex:B` (OWL 2 RL/RDF rule `cls-oo`,
+/// https://github.com/daghovland/rdf-datalog/issues/907), and nothing else.
 ///
-/// Only the negative half is checked here: `ObjectOneOf` in subclass
-/// position derives nothing yet, typed or not
-/// (https://github.com/daghovland/rdf-datalog/issues/907). That the untyped
-/// node is parsed as `ObjectOneOf` is checked in
-/// `rdf_owl_translator/tests/untyped_class_expressions.rs`.
+/// `ex:c` is typed `owl:Thing` explicitly: under the old fallback for untyped
+/// nodes (#837) the node became `owl:Thing`, and `owl:Thing ⊑ ex:B` then made
+/// `ex:c` an `ex:B`. That the untyped node is parsed as `ObjectOneOf` is
+/// checked in `rdf_owl_translator/tests/untyped_class_expressions.rs`.
 #[test]
-fn untyped_one_of_in_subclass_position_does_not_type_other_individuals() {
+fn untyped_one_of_in_subclass_position_types_only_its_members() {
     let ds = reason_over(
         r#"
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
@@ -841,6 +865,12 @@ ex:C a owl:Class .
 ex:c a ex:C , owl:Thing .
 "#,
     );
+    for member in ["http://example.org/a", "http://example.org/b"] {
+        assert!(
+            has_derived_triple(&ds, member, RDF_TYPE, "http://example.org/B"),
+            "{member} is in the owl:oneOf; it must be derived to be an ex:B"
+        );
+    }
     assert!(
         !has_triple(
             &ds,
@@ -850,6 +880,66 @@ ex:c a ex:C , owl:Thing .
         ),
         "ex:c is not in the owl:oneOf; it must not become an ex:B via owl:Thing"
     );
+}
+
+/// The typed form `[ a owl:Class ; owl:oneOf (...) ]` of the test above.
+#[test]
+fn typed_one_of_in_subclass_position_types_only_its_members() {
+    let ds = reason_over(
+        r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:C a owl:Class .
+[ a owl:Class ; owl:oneOf ( ex:a ex:b ) ] rdfs:subClassOf ex:B .
+ex:c a ex:C .
+"#,
+    );
+    for member in ["http://example.org/a", "http://example.org/b"] {
+        assert!(
+            has_derived_triple(&ds, member, RDF_TYPE, "http://example.org/B"),
+            "{member} is in the owl:oneOf; it must be derived to be an ex:B"
+        );
+    }
+    assert!(!has_triple(
+        &ds,
+        "http://example.org/c",
+        RDF_TYPE,
+        "http://example.org/B"
+    ));
+}
+
+/// `owl:oneOf` as a disjunct of a union in subclass position:
+/// `ObjectUnionOf(ObjectOneOf(ex:a), ex:D) ⊑ ex:B`.
+#[test]
+fn one_of_inside_union_in_subclass_position_types_its_members() {
+    let ds = reason_over(
+        r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:D a owl:Class .
+[ a owl:Class ; owl:unionOf ( [ a owl:Class ; owl:oneOf ( ex:a ) ] ex:D ) ]
+    rdfs:subClassOf ex:B .
+ex:d a ex:D .
+"#,
+    );
+    assert!(has_derived_triple(
+        &ds,
+        "http://example.org/a",
+        RDF_TYPE,
+        "http://example.org/B"
+    ));
+    assert!(has_derived_triple(
+        &ds,
+        "http://example.org/d",
+        RDF_TYPE,
+        "http://example.org/B"
+    ));
 }
 
 #[test]

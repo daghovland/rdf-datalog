@@ -150,6 +150,9 @@ fn flatten_option_list<T>(opts: Vec<Option<T>>) -> Option<Vec<T>> {
 
 // ── Normalization ─────────────────────────────────────────────────────────────
 
+/// `∃R.C` in sub-concept position becomes `A_C ⊑ ∀R⁻.A_∃R.C`. The filler `C` occurs
+/// negatively too (it is on the left of `⊑`), so it is normalised as a sub-concept,
+/// giving `C ⊑ A_C`.
 fn sub_concept_some_values_from(
     obj_prop: &ObjectPropertyExpression,
     cls: &ClassExpression,
@@ -157,8 +160,8 @@ fn sub_concept_some_values_from(
 ) -> (Vec<ClassExpression>, Vec<ClassExpression>, Vec<Formula>) {
     let repr = concept_representative(concept);
     (
-        vec![cls.clone()],
         vec![],
+        vec![cls.clone()],
         vec![Formula::NormalizedConceptInclusion {
             subclass_conjunction: vec![concept_representative(cls)],
             superclass: NormalizedConcept::AllValuesFrom(
@@ -313,9 +316,22 @@ fn concept_negative_occurrence_normalization(concept: &ClassExpression) -> Vec<F
             }],
         ),
         ClassExpression::ObjectHasValue(_, _) => {
-            log::error!("objectHasValue in negative position not yet implemented");
+            // https://github.com/daghovland/rdf-datalog/issues/917
+            log::error!("objectHasValue in negative position not yet implemented (#917)");
             (vec![], vec![], vec![])
         }
+        // `{a₁ … aₙ} ⊑ A_C` holds iff every `aᵢ` is an `A_C` (OWL 2 RL/RDF rule `cls-oo`).
+        ClassExpression::ObjectOneOf(individuals) => (
+            vec![],
+            vec![],
+            individuals
+                .iter()
+                .map(|individual| Formula::ConceptAssertion {
+                    individual: individual.clone(),
+                    class: repr.clone(),
+                })
+                .collect(),
+        ),
         _ => {
             let (pos, neg, sub_conjunctions): (_, _, Vec<Vec<Class>>) = match concept {
                 ClassExpression::ClassName(cls) => (vec![], vec![], vec![vec![cls.clone()]]),
@@ -597,5 +613,181 @@ mod tests {
             &axiom,
             &[("c0", "hasPart", "c1"), ("c1", "hasPart", "c2")]
         ));
+    }
+
+    // ── ObjectOneOf in sub-concept position (#907) ──────────────────────────
+
+    fn individual(s: &str) -> owl_ontology::Individual {
+        owl_ontology::Individual::NamedIndividual(iri(s))
+    }
+
+    fn one_of(members: &[&str]) -> ClassExpression {
+        ClassExpression::ObjectOneOf(members.iter().map(|m| individual(m)).collect())
+    }
+
+    /// Materialises `axiom`'s rules over `facts` (subject, predicate, object local names;
+    /// `type` stands for `rdf:type`) and returns, for each of `checks`, `None` if the
+    /// triple is absent, `Some(true)` if it is a base fact and `Some(false)` if it was
+    /// derived.
+    fn materialise(
+        axiom: &ClassAxiom,
+        facts: &[(&str, &str, &str)],
+        checks: &[(&str, &str, &str)],
+    ) -> Vec<Option<bool>> {
+        use dag_rdf::ingress::{Quad, Triple};
+        use ingress::RdfResource;
+        let mut ds = dag_rdf::Datastore::new(100);
+        let rules = crate::owl2datalog(&mut ds.resources, axiom).expect("an ELI axiom");
+        let id = |ds: &mut dag_rdf::Datastore, name: &str| {
+            let full = if name == "type" {
+                ingress::RDF_TYPE.to_owned()
+            } else {
+                format!("http://ex.org/{name}")
+            };
+            ds.resources
+                .add_node_resource(RdfResource::Iri(IriReference(full)))
+        };
+        for (s, p, o) in facts {
+            let (s, p, o) = (id(&mut ds, s), id(&mut ds, p), id(&mut ds, o));
+            ds.add_triple(Triple {
+                subject: s,
+                predicate: p,
+                obj: o,
+            });
+        }
+        datalog::reasoner::evaluate_rules(rules, &mut ds).expect("materialisation");
+        checks
+            .iter()
+            .map(|(s, p, o)| {
+                let quad = Quad {
+                    triple_id: dag_rdf::DEFAULT_GRAPH_ELEMENT_ID,
+                    subject: id(&mut ds, s),
+                    predicate: id(&mut ds, p),
+                    obj: id(&mut ds, o),
+                };
+                ds.named_graphs
+                    .contains(&quad)
+                    .then(|| ds.named_graphs.is_extensional(&quad))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_of_in_subclass_position_asserts_each_member_into_its_representative() {
+        let nominal = one_of(&["a", "b"]);
+        let rep = concept_representative(&nominal);
+        let axiom = ClassAxiom::SubClassOf(vec![], nominal, named("B"));
+        let formulas = eli_axiom_extractor(&axiom).expect("an ELI axiom");
+        for member in ["a", "b"] {
+            assert!(
+                formulas.contains(&Formula::ConceptAssertion {
+                    individual: individual(member),
+                    class: rep.clone(),
+                }),
+                "no assertion of {member} into the nominal's representative in {formulas:?}"
+            );
+        }
+        assert!(
+            formulas.contains(&Formula::NormalizedConceptInclusion {
+                subclass_conjunction: vec![rep],
+                superclass: NormalizedConcept::AtomicNamedConcept(iri("B")),
+            }),
+            "no inclusion of the representative in B in {formulas:?}"
+        );
+    }
+
+    #[test]
+    fn one_of_in_subclass_position_derives_its_members_as_instances() {
+        let axiom = ClassAxiom::SubClassOf(vec![], one_of(&["a", "b"]), named("B"));
+        let result = materialise(
+            &axiom,
+            &[("c", "type", "C")],
+            &[("a", "type", "B"), ("b", "type", "B"), ("c", "type", "B")],
+        );
+        assert_eq!(
+            result,
+            vec![Some(false), Some(false), None],
+            "a and b must be derived (not asserted) Bs, c must not be a B"
+        );
+    }
+
+    #[test]
+    fn equivalent_one_of_derives_its_members_as_instances() {
+        let axiom = ClassAxiom::EquivalentClasses(vec![], vec![named("B"), one_of(&["a", "b"])]);
+        let result = materialise(&axiom, &[], &[("a", "type", "B"), ("b", "type", "B")]);
+        assert_eq!(result, vec![Some(false), Some(false)]);
+    }
+
+    #[test]
+    fn one_of_inside_union_in_subclass_position_derives_its_members_as_instances() {
+        let sub = ClassExpression::ObjectUnionOf(vec![one_of(&["a"]), named("D")]);
+        let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
+        let result = materialise(
+            &axiom,
+            &[("d", "type", "D")],
+            &[("a", "type", "B"), ("d", "type", "B")],
+        );
+        assert_eq!(result, vec![Some(false), Some(false)]);
+    }
+
+    #[test]
+    fn one_of_inside_intersection_in_subclass_position_requires_the_other_conjunct() {
+        let sub = ClassExpression::ObjectIntersectionOf(vec![one_of(&["a", "b"]), named("D")]);
+        let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
+        let result = materialise(
+            &axiom,
+            &[("b", "type", "D"), ("d", "type", "D")],
+            &[("a", "type", "B"), ("b", "type", "B"), ("d", "type", "B")],
+        );
+        assert_eq!(
+            result,
+            vec![None, Some(false), None],
+            "only b is both in the nominal and a D"
+        );
+    }
+
+    #[test]
+    fn complex_existential_filler_in_subclass_position_is_normalised_as_a_sub_concept() {
+        // `∃p.(A ⊓ B) ⊑ ∀q.C` takes the normalised path. The filler `A ⊓ B` occurs
+        // negatively, so its instances must populate its representative.
+        let sub = ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("p")),
+            Box::new(ClassExpression::ObjectIntersectionOf(vec![
+                named("A"),
+                named("B"),
+            ])),
+        );
+        let sup = ClassExpression::ObjectAllValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("q")),
+            Box::new(named("C")),
+        );
+        let axiom = ClassAxiom::SubClassOf(vec![], sub, sup);
+        let result = materialise(
+            &axiom,
+            &[
+                ("x", "p", "y"),
+                ("y", "type", "A"),
+                ("y", "type", "B"),
+                ("x", "q", "z"),
+            ],
+            &[("z", "type", "C")],
+        );
+        assert_eq!(result, vec![Some(false)]);
+    }
+
+    #[test]
+    fn one_of_as_existential_filler_in_subclass_position_derives_instances() {
+        // `∃p.{a} ⊑ B`: whatever has a p-edge to a is a B.
+        let sub = ClassExpression::ObjectSomeValuesFrom(
+            ObjectPropertyExpression::NamedObjectProperty(iri("p")),
+            Box::new(one_of(&["a"])),
+        );
+        let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
+        let result = materialise(
+            &axiom,
+            &[("x", "p", "a"), ("y", "p", "z")],
+            &[("x", "type", "B"), ("y", "type", "B")],
+        );
+        assert_eq!(result, vec![Some(false), None]);
     }
 }

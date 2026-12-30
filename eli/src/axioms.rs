@@ -55,4 +55,13 @@ pub enum Formula {
         subclass_conjunction: Vec<Class>,
         superclass: NormalizedConcept,
     },
+    /// `{a} ⊑ A` — the individual `a` is a member of the atomic concept `A`.
+    /// Normalising a nominal `ObjectOneOf(a₁ … aₙ)` in sub-concept position
+    /// yields one such formula per member, with `A` the nominal's
+    /// representative (OWL 2 RL/RDF rule `cls-oo`, see
+    /// [#907](https://github.com/daghovland/rdf-datalog/issues/907)).
+    ConceptAssertion {
+        individual: Individual,
+        class: Class,
+    },
 }
