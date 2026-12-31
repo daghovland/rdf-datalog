@@ -240,28 +240,18 @@ fn annotation_on_an_anonymous_individual_stays_on_its_node() {
     );
 }
 
-/// The changelog refers to the nodes of `--data` files, which are read again at
-/// every start.
+/// Loading a file again is reading another document (decision 49).
 #[test]
-fn an_unchanged_file_has_the_same_nodes_at_the_next_start() {
+#[ignore = "red phase, #932: an unchanged file gets the same nodes each time"]
+fn one_file_loaded_twice_is_two_documents() {
     for (name, content) in [("a.ttl", RDF_C.to_owned()), ("a.omn", omn(&[("x", "C")]))] {
         let (_dir, paths) = write_files(&[(name, &content)]);
-        let node = || {
-            let mut ds = Datastore::new(100);
-            load_file(&mut ds, &paths[0]).unwrap();
-            match query(&ds, "SELECT ?x { ?x a :C }") {
-                QueryResult::Select(result) => result.rows[0]["x"].clone(),
-                _ => panic!("SELECT did not return rows"),
-            }
-        };
-        let first_start = node();
-        assert_eq!(first_start, node(), "{name}");
-
-        std::fs::write(&paths[0], content + "\n").unwrap();
-        assert_ne!(
-            first_start,
-            node(),
-            "{name}: the file is another document now"
+        let mut ds = Datastore::new(100);
+        load_file(&mut ds, &paths[0]).unwrap();
+        load_file(&mut ds, &paths[0]).unwrap();
+        assert!(
+            ask(&ds, "?x a :C . ?y a :C . FILTER(?x != ?y)"),
+            "{name}: the second load should give a node of its own"
         );
     }
 }

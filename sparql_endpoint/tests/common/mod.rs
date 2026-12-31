@@ -19,11 +19,10 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use turtle::{RdfSyntax, parse_document};
 
-/// Loads `content` the way a `--data` file is loaded: the blank nodes are the
-/// same each time the server starts.
+/// Loads `content` the way a `--data` file is loaded.
 fn preload(ds: &mut Datastore, content: &str, syntax: RdfSyntax) {
-    let scope = BlankNodeScope::for_document("fixture", content.as_bytes()).unwrap();
-    parse_document(ds, content.as_bytes(), syntax, scope).expect("test fixture must parse");
+    parse_document(ds, content.as_bytes(), syntax, BlankNodeScope::fresh())
+        .expect("test fixture must parse");
 }
 
 /// A running test server bound to a random loopback port.

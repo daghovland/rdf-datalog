@@ -116,23 +116,3 @@ async fn new_node_after_restart_differs_from_replayed_nodes() {
     assert!(ask(&server, "?x a :C . ?y a :E").await);
     assert!(!ask(&server, "?x a :C, :E").await);
 }
-
-/// The changelog can refer to a blank node from a preloaded file. Replaying
-/// it after a restart must still reach that node (decision 35).
-#[tokio::test]
-async fn changes_to_a_preloaded_blank_node_survive_a_restart() {
-    let preloaded =
-        "_:x <http://ex.org/name> \"x\" ; <http://ex.org/old> 1 . _:y <http://ex.org/name> \"y\" .";
-    let dir = tempfile::tempdir().unwrap();
-    let server = TestServer::start_writable_persistent(preloaded, dir.path()).await;
-    update(
-        &server,
-        "DELETE { ?n :old ?v } INSERT { ?n :new 2 } WHERE { ?n :name \"x\" ; :old ?v }",
-    )
-    .await;
-    server.shutdown().await;
-
-    let server = TestServer::start_writable_persistent(preloaded, dir.path()).await;
-    assert!(ask(&server, "?n :name \"x\" ; :new 2").await);
-    assert!(!ask(&server, "?n :old ?v").await);
-}

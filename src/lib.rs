@@ -164,6 +164,17 @@ pub fn load_file(datastore: &mut Datastore, path: &Path) -> Result<(), String> {
         .map_err(|e| format!("{syntax_name} parse error in {}: {}", path.display(), e))
 }
 
+/// What to warn about when files are given on the command line of a server with
+/// persistence: `facts` if there are data files, mappings or templates, and
+/// `ontologies` if there are ontologies.
+///
+/// Every start loads and saves these files again (decision 50).
+///
+/// Stub: not implemented yet, [#932](https://github.com/daghovland/rdf-datalog/issues/932).
+pub fn startup_files_warning(_facts: bool, _ontologies: bool) -> Option<String> {
+    None
+}
+
 /// The scope for the blank nodes of `paths`, read as one document.
 ///
 /// These files are read again at the next start, and the changelog may refer to
