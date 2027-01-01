@@ -916,6 +916,18 @@ mod tests {
         }
     }
 
+    /// A body-less rule is written as `head .`, which parses back as a body-less
+    /// rule. `head :- .` is not valid syntax.
+    #[test]
+    fn displayed_body_less_rule_parses_back() {
+        let mut ds = ds();
+        let rules = parse("[<http://ex/a>, <http://ex/p>, <http://ex/b>] .", &mut ds).unwrap();
+        let text = rules[0].to_string();
+        let reparsed = parse(&text, &mut ds).unwrap_or_else(|e| panic!("{text:?} must parse: {e}"));
+        assert_eq!(reparsed.len(), 1);
+        assert!(reparsed[0].body.is_empty());
+    }
+
     #[test]
     fn contradiction_head() {
         let src = "false :- [?X, a, <https://example.com/AnotherInvalidClass>] .";
