@@ -751,7 +751,7 @@ fn gene_ontology_materialise_progress() {
         p.materialise_seed_facts()
             .expect("GO ontology seed facts should not be contradictory")
     }) {
-        datastore.named_graphs.add_quad(quad);
+        datastore.named_graphs.add_intensional_quad(quad);
     }
 
     let mut delta_start: usize = 0;

@@ -85,7 +85,6 @@ fn add_padding(ds: &mut Datastore, n: usize) -> Rule {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn one_shot_evaluation_marks_a_rule_fact_as_derived() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -94,7 +93,6 @@ fn one_shot_evaluation_marks_a_rule_fact_as_derived() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn incremental_reasoner_marks_a_rule_fact_as_derived() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -104,7 +102,6 @@ fn incremental_reasoner_marks_a_rule_fact_as_derived() {
 
 /// A rule fact stays derived when a later insertion or a rebuild seeds it again.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn a_rule_fact_stays_derived_after_insertion_and_rebuild() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -123,7 +120,6 @@ fn a_rule_fact_stays_derived_after_insertion_and_rebuild() {
 /// Retracting the rule takes the fact and everything derived from it, on the
 /// incremental path.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn retracting_the_rule_removes_its_fact_and_consequences_incrementally() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -150,7 +146,6 @@ fn retracting_the_rule_removes_its_fact_and_consequences_incrementally() {
 /// The same, on the full re-materialisation path (no padding, so the retraction
 /// affects most of the derived facts).
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn retracting_the_rule_removes_its_fact_and_consequences_on_full_rebuild() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -169,7 +164,6 @@ fn retracting_the_rule_removes_its_fact_and_consequences_on_full_rebuild() {
 
 /// Another rule still derives the quad, so it stays, as a derived fact.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn a_rule_fact_with_another_derivation_survives_as_derived() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -188,7 +182,6 @@ fn a_rule_fact_with_another_derivation_survives_as_derived() {
 /// A rule added to a running reasoner gives a derived fact, and can be
 /// retracted again.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn a_fact_rule_can_be_added_and_retracted_at_runtime() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -208,7 +201,6 @@ fn a_fact_rule_can_be_added_and_retracted_at_runtime() {
 
 /// Deleting the base fact leaves the quad, now only as the rule's derived fact.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 fn deleting_the_base_fact_leaves_the_rule_fact_as_derived() {
     let mut ds = Datastore::new(100);
     let fact = quad(&mut ds, "a", "p", "b");
@@ -221,7 +213,7 @@ fn deleting_the_base_fact_leaves_the_rule_fact_as_derived() {
     assert_eq!(status(&ds, &fact), DERIVED);
 }
 
-/// Decision 34's exception. Passes already; guards against the fix turning base
+/// Decision 34's exception. Guards against turning base
 /// facts into derived ones.
 #[test]
 fn a_rule_fact_that_is_also_a_base_fact_survives_retraction() {

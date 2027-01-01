@@ -94,7 +94,6 @@ async fn compact(server: &common::TestServer) -> u64 {
 }
 
 #[tokio::test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 async fn replacing_the_ruleset_removes_its_facts() {
     let server = common::TestServer::start_writable("").await;
     load_rules(&server, ALICE_FACT_RULESET).await;
@@ -107,7 +106,6 @@ async fn replacing_the_ruleset_removes_its_facts() {
 }
 
 #[tokio::test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 async fn replacing_the_ruleset_after_compact_and_restart_removes_its_facts() {
     let dir = tempfile::tempdir().unwrap();
     {
@@ -132,7 +130,6 @@ async fn replacing_the_ruleset_after_compact_and_restart_removes_its_facts() {
 
 /// Decision 11: deleting a derived-only quad is a no-op.
 #[tokio::test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/913"]
 async fn deleting_a_rule_fact_is_a_no_op() {
     let server = common::TestServer::start_writable("").await;
     load_rules(&server, ALICE_FACT_UNUSED_RULESET).await;
@@ -141,7 +138,7 @@ async fn deleting_a_rule_fact_is_a_no_op() {
 }
 
 /// Decision 34's exception: the same quad, inserted as data, outlives the
-/// ruleset. Passes already; guards against the fix removing too much.
+/// ruleset. Guards against removing too much.
 #[tokio::test]
 async fn a_rule_fact_also_inserted_as_data_survives_ruleset_replace() {
     let server = common::TestServer::start_writable("").await;
