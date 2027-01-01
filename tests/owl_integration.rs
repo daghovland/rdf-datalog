@@ -1100,3 +1100,36 @@ fn equal_length_named_classes_do_not_share_helper_classes() {
         "tom must not be a Car"
     );
 }
+
+/// `[ owl:onProperty ex:p ; owl:hasValue ex:i ] rdfs:subClassOf ex:B` makes every
+/// subject with an `ex:p` edge to `ex:i` a derived member of `ex:B` (OWL 2 RL/RDF
+/// rule `cls-hv2`, https://github.com/daghovland/rdf-datalog/issues/917).
+#[test]
+#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
+fn has_value_in_subclass_position_types_only_matching_subjects() {
+    let ds = reason_over(
+        r#"
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/> .
+
+ex:B a owl:Class .
+ex:p a owl:ObjectProperty .
+[ a owl:Restriction ; owl:onProperty ex:p ; owl:hasValue ex:i ] rdfs:subClassOf ex:B .
+ex:x ex:p ex:i .
+ex:y ex:p ex:j .
+"#,
+    );
+    assert!(has_derived_triple(
+        &ds,
+        "http://example.org/x",
+        RDF_TYPE,
+        "http://example.org/B"
+    ));
+    assert!(!has_triple(
+        &ds,
+        "http://example.org/y",
+        RDF_TYPE,
+        "http://example.org/B"
+    ));
+}
