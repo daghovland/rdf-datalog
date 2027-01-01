@@ -560,10 +560,11 @@ mod tests {
 
     #[test]
     fn try_get_individual_ok_on_anonymous_blank_node() {
-        let gel = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(42));
+        let node = dag_rdf::BlankNodeScope::fresh().new_node();
+        let gel = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(node));
         assert_eq!(
             try_get_individual(&gel),
-            Ok(Individual::AnonymousIndividual(42))
+            Ok(Individual::AnonymousIndividual(node))
         );
     }
 

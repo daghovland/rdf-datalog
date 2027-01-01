@@ -137,6 +137,9 @@ pub enum RmlError {
     },
 }
 
+/// Runs the mapping in `mapping_path` and adds the generated triples to
+/// `datastore`. Equal blank node labels are the same node within one
+/// run, but not across runs.
 pub fn apply_rml_mapping(
     mapping_path: &Path,
     base_dir: &Path,
@@ -150,7 +153,7 @@ pub fn apply_rml_mapping(
     validate_mapping_sources(&mapping, base_dir)?;
     let plans = translate::translate(&mapping)?;
     let plans = optimizer::constant_fold(plans);
-    engine::execute(&plans, base_dir, datastore)
+    datastore.in_new_blank_node_scope(|datastore| engine::execute(&plans, base_dir, datastore))
 }
 
 /// Validate that every logical source path in `mapping` is confined to `base_dir`.

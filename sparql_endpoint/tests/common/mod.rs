@@ -450,9 +450,8 @@ impl TestServer {
 
     /// Start a persistent writable server using the given data directory.
     ///
-    /// The changelog is stored at `<data_dir>/dagalog.redb`.  On startup the
-    /// changelog entries are applied on top of the pre-loaded `data` Turtle,
-    /// so both sources are visible together.
+    /// The changelog is stored at `<data_dir>/dagalog.redb`. `data` is loaded
+    /// like a `--data` file: added to the saved facts, and saved.
     pub async fn start_writable_persistent(data: &str, data_dir: &Path) -> Self {
         Self::start_inner_with_data_dir(data, false, false, AuthConfig::None, Some(data_dir)).await
     }
@@ -577,6 +576,32 @@ impl TestServer {
                 .expect("server error");
         });
         tokio::task::yield_now().await;
+        TestServer {
+            base_url,
+            client: reqwest::Client::new(),
+            _handle: handle,
+        }
+    }
+
+    /// Start a server with an already-built store and the given configuration,
+    /// except for its address.
+    #[allow(dead_code)]
+    pub async fn start_with_config(store: Datastore, config: Config) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind failed");
+        let addr = listener.local_addr().expect("local_addr");
+        let base_url = format!("http://{}", addr);
+        let config = Config {
+            bind_addr: addr,
+            base_iri: base_url.clone(),
+            ..config
+        };
+        let handle = tokio::spawn(async move {
+            serve_on_listener(Arc::new(RwLock::new(store)), config, listener)
+                .await
+                .expect("server error");
+        });
         TestServer {
             base_url,
             client: reqwest::Client::new(),

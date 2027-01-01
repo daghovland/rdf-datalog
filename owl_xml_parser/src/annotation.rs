@@ -24,7 +24,7 @@ Contact: hovlanddag@gmail.com
 //! [#710](https://github.com/daghovland/rdf-datalog/issues/710).
 
 use crate::iri::{Prefixes, resolve_iri};
-use ingress::{GraphElement, IriReference, RdfLiteral, RdfResource};
+use ingress::{BlankNode, GraphElement, IriReference, RdfLiteral, RdfResource};
 use owl_ontology::{Annotation, AnnotationValue, FullIri, Individual};
 
 /// Parse a `<Literal>` element's text content (plus optional `xml:lang`/
@@ -85,7 +85,7 @@ pub(crate) fn parse_iri_text_element(
 fn parse_anonymous_individual_node_id(
     node: roxmltree::Node,
     prefixes: &Prefixes,
-) -> Result<u32, String> {
+) -> Result<BlankNode, String> {
     let node_id = node
         .attribute("nodeID")
         .ok_or_else(|| "<AnonymousIndividual> has no nodeID attribute".to_string())?;

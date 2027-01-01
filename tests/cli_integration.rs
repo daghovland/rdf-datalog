@@ -694,3 +694,24 @@ fn apply_ottr_templates_nonexistent_file_returns_error() {
     );
     assert!(result.is_err(), "should fail on nonexistent OTTR file");
 }
+
+// ── Startup files together with persistence ──────────────────────────────────
+
+/// Files on the command line are loaded and saved at every start (decision 50).
+/// Rules from an ontology are not saved, so that flag has to stay.
+#[test]
+fn startup_files_with_persistence_give_a_warning() {
+    use dagalog::startup_files_warning;
+
+    assert_eq!(startup_files_warning(false, false), None);
+
+    let facts = startup_files_warning(true, false).unwrap();
+    assert!(facts.contains("--data") && facts.contains("again at every start"));
+    assert!(!facts.contains("--ontology"));
+
+    let ontologies = startup_files_warning(false, true).unwrap();
+    assert!(ontologies.contains("--ontology") && ontologies.contains("rules are not saved"));
+
+    let both = startup_files_warning(true, true).unwrap();
+    assert!(both.contains("--data") && both.contains("--ontology"));
+}

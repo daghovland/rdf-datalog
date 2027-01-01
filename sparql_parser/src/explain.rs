@@ -392,7 +392,7 @@ pub(crate) fn render_term(term: &Term) -> String {
 pub(crate) fn render_graph_element(gel: &GraphElement) -> String {
     match gel {
         GraphElement::GraphLiteral(lit) => render_literal(lit),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:b{id}"),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:{id}"),
         // `RdfResource::Iri`'s `Display` is already correct (`<iri>`, or the
         // `a` abbreviation for `rdf:type`); `GraphElement::TripleTerm`'s
         // `Display` is the known, separately-tracked (#143) non-round-trippable

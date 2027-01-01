@@ -33,7 +33,7 @@ use clap::Parser;
 use dag_rdf::Datastore;
 use dagalog::{
     OutputFormat, apply_ontologies, apply_ottr_templates, apply_rml_mappings, apply_rules,
-    collect_serve_rules, format_results, load_file, run_sparql_query,
+    collect_serve_rules, format_results, load_file, run_sparql_query, startup_files_warning,
 };
 use ingress::NetworkPolicy;
 use sparql_endpoint::{AuthConfig, OidcConfig};
@@ -513,6 +513,12 @@ fn run(cli: Cli) -> Result<(), String> {
         } else {
             cli.data_dir.clone()
         };
+        if data_dir.is_some() {
+            let facts = !(cli.data.is_empty() && cli.mapping.is_empty() && cli.ottr.is_empty());
+            if let Some(warning) = startup_files_warning(facts, !cli.ontology.is_empty()) {
+                eprintln!("warning: {warning}");
+            }
+        }
         let azure_blob_snapshot = cli
             .azure_blob_snapshot
             .as_deref()

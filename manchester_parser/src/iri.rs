@@ -12,20 +12,18 @@ Contact: hovlanddag@gmail.com
 //! [`owl_ontology::FullIri`] via [`ParserContext`].
 
 use crate::tokens::{identifier, is_ident_char, punct, sp, tok};
-use ingress::IriReference;
+use ingress::{BlankNode, BlankNodeScope, IriReference};
 use nom::IResult;
 use owl_ontology::FullIri;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 /// Parsing state threaded through the whole document: prefix map (keyed by
-/// prefix name, `""` for the default `:` prefix) and blank-node-label ->
-/// anonymous-individual-id assignment (stable within one parse call).
+/// prefix name, `""` for the default `:` prefix) and the document's blank nodes.
 #[derive(Default)]
 pub struct ParserContext {
     pub prefixes: RefCell<HashMap<String, String>>,
-    next_anon_individual: Cell<u32>,
-    blank_node_labels: RefCell<HashMap<String, u32>>,
+    blank_nodes: RefCell<BlankNodeScope>,
     /// IRIs (fully resolved) known to be `DataProperty:` frames, populated by
     /// a pre-scan pass before frame parsing. Used to disambiguate
     /// `some`/`only`/`min`/`max`/`exactly` restrictions between object- and
@@ -59,18 +57,9 @@ impl ParserContext {
         self.prefixes.borrow().get(prefix).cloned()
     }
 
-    /// Assign (or look up) a stable numeric id for a blank node label
-    /// (`_:label`), for use as `Individual::AnonymousIndividual`.
-    pub fn anon_individual_for_label(&self, label: &str) -> u32 {
-        if let Some(id) = self.blank_node_labels.borrow().get(label) {
-            return *id;
-        }
-        let id = self.next_anon_individual.get();
-        self.next_anon_individual.set(id + 1);
-        self.blank_node_labels
-            .borrow_mut()
-            .insert(label.to_string(), id);
-        id
+    /// The blank node that `label` (from `_:label`) stands for in this document.
+    pub fn anon_individual_for_label(&self, label: &str) -> BlankNode {
+        self.blank_nodes.borrow_mut().node_for_label(label)
     }
 
     /// Record `iri` (a fully-resolved IRI string) as a known data property.

@@ -19,19 +19,7 @@ use oxttl::{NQuadsParser, NTriplesParser, TriGParser, TurtleParseError, TurtlePa
 use std::io::Read;
 
 pub fn parse_turtle<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    for result in TurtleParser::new().for_reader(reader) {
-        let triple = result?;
-        let subject = intern_subject(datastore, triple.subject);
-        let predicate = intern_named_node(datastore, triple.predicate.into_string());
-        if let Some(obj) = intern_term(datastore, triple.object) {
-            datastore.add_triple(Triple {
-                subject,
-                predicate,
-                obj,
-            });
-        }
-    }
-    Ok(())
+    add_triples(datastore, TurtleParser::new().for_reader(reader))
 }
 
 /// Like [`parse_turtle`] but resolves relative IRIs (e.g. `<#tm>`) against `base_iri`.
@@ -46,98 +34,22 @@ pub fn parse_turtle_with_base<R: Read>(
     let parser = TurtleParser::new()
         .with_base_iri(base_iri)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
-    for result in parser.for_reader(reader) {
-        let triple = result?;
-        let subject = intern_subject(datastore, triple.subject);
-        let predicate = intern_named_node(datastore, triple.predicate.into_string());
-        if let Some(obj) = intern_term(datastore, triple.object) {
-            datastore.add_triple(Triple {
-                subject,
-                predicate,
-                obj,
-            });
-        }
-    }
-    Ok(())
+    add_triples(datastore, parser.for_reader(reader))
 }
 
 pub fn parse_trig<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    for result in TriGParser::new().for_reader(reader) {
-        let quad = result?;
-        let subject = intern_subject(datastore, quad.subject);
-        let predicate = intern_named_node(datastore, quad.predicate.into_string());
-        let Some(obj) = intern_term(datastore, quad.object) else {
-            continue;
-        };
-        let triple = Triple {
-            subject,
-            predicate,
-            obj,
-        };
-        match quad.graph_name {
-            GraphName::DefaultGraph => datastore.add_triple(triple),
-            GraphName::NamedNode(node) => {
-                let graph_id = intern_named_node(datastore, node.into_string());
-                datastore.add_named_graph_triple(graph_id, triple);
-            }
-            GraphName::BlankNode(node) => {
-                let graph_id = datastore
-                    .resources
-                    .get_or_create_named_anon_resource(node.into_string());
-                datastore.add_named_graph_triple(graph_id, triple);
-            }
-        }
-    }
-    Ok(())
+    add_quads(datastore, TriGParser::new().for_reader(reader))
 }
 
 pub fn parse_ntriples<R: Read>(
     datastore: &mut Datastore,
     reader: R,
 ) -> Result<(), TurtleParseError> {
-    for result in NTriplesParser::new().for_reader(reader) {
-        let triple = result?;
-        let subject = intern_subject(datastore, triple.subject);
-        let predicate = intern_named_node(datastore, triple.predicate.into_string());
-        if let Some(obj) = intern_term(datastore, triple.object) {
-            datastore.add_triple(Triple {
-                subject,
-                predicate,
-                obj,
-            });
-        }
-    }
-    Ok(())
+    add_triples(datastore, NTriplesParser::new().for_reader(reader))
 }
 
 pub fn parse_nquads<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    for result in NQuadsParser::new().for_reader(reader) {
-        let quad = result?;
-        let subject = intern_subject(datastore, quad.subject);
-        let predicate = intern_named_node(datastore, quad.predicate.into_string());
-        let Some(obj) = intern_term(datastore, quad.object) else {
-            continue;
-        };
-        let triple = Triple {
-            subject,
-            predicate,
-            obj,
-        };
-        match quad.graph_name {
-            GraphName::DefaultGraph => datastore.add_triple(triple),
-            GraphName::NamedNode(node) => {
-                let graph_id = intern_named_node(datastore, node.into_string());
-                datastore.add_named_graph_triple(graph_id, triple);
-            }
-            GraphName::BlankNode(node) => {
-                let graph_id = datastore
-                    .resources
-                    .get_or_create_named_anon_resource(node.into_string());
-                datastore.add_named_graph_triple(graph_id, triple);
-            }
-        }
-    }
-    Ok(())
+    add_quads(datastore, NQuadsParser::new().for_reader(reader))
 }
 
 /// Parse an RDF/XML document (e.g. a `.rdf` file) into `datastore`'s default
@@ -151,19 +63,7 @@ pub fn parse_nquads<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(),
 /// `docs/plans/RDFXML_PARSER_PLAN.md` and epic
 /// [#240](https://github.com/daghovland/rdf-datalog/issues/240).
 pub fn parse_rdfxml<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), RdfXmlParseError> {
-    for result in RdfXmlParser::new().for_reader(reader) {
-        let triple = result?;
-        let subject = intern_subject(datastore, triple.subject);
-        let predicate = intern_named_node(datastore, triple.predicate.into_string());
-        if let Some(obj) = intern_term(datastore, triple.object) {
-            datastore.add_triple(Triple {
-                subject,
-                predicate,
-                obj,
-            });
-        }
-    }
-    Ok(())
+    add_triples(datastore, RdfXmlParser::new().for_reader(reader))
 }
 
 /// Like [`parse_rdfxml`] but resolves relative IRIs against `base_iri`,
@@ -180,19 +80,65 @@ pub fn parse_rdfxml_with_base<R: Read>(
     let parser = RdfXmlParser::new()
         .with_base_iri(base_iri)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
-    for result in parser.for_reader(reader) {
-        let triple = result?;
-        let subject = intern_subject(datastore, triple.subject);
-        let predicate = intern_named_node(datastore, triple.predicate.into_string());
-        if let Some(obj) = intern_term(datastore, triple.object) {
-            datastore.add_triple(Triple {
-                subject,
-                predicate,
-                obj,
-            });
+    add_triples(datastore, parser.for_reader(reader))
+}
+
+/// Adds the triples of one document to the default graph.
+fn add_triples<E>(
+    datastore: &mut Datastore,
+    triples: impl Iterator<Item = Result<oxrdf::Triple, E>>,
+) -> Result<(), E> {
+    datastore.in_new_blank_node_scope(|datastore| {
+        for triple in triples {
+            if let Some(triple) = intern_triple(datastore, triple?) {
+                datastore.add_triple(triple);
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+}
+
+/// Adds the quads of one document. All its graphs share their blank nodes.
+fn add_quads<E>(
+    datastore: &mut Datastore,
+    quads: impl Iterator<Item = Result<oxrdf::Quad, E>>,
+) -> Result<(), E> {
+    datastore.in_new_blank_node_scope(|datastore| {
+        for quad in quads {
+            let quad = quad?;
+            let graph_name = quad.graph_name.clone();
+            let Some(triple) = intern_triple(datastore, quad.into()) else {
+                continue;
+            };
+            let graph_id = match graph_name {
+                GraphName::DefaultGraph => {
+                    datastore.add_triple(triple);
+                    continue;
+                }
+                GraphName::NamedNode(node) => intern_named_node(datastore, node.into_string()),
+                GraphName::BlankNode(node) => intern_blank_node(datastore, &node),
+            };
+            datastore.add_named_graph_triple(graph_id, triple);
+        }
+        Ok(())
+    })
+}
+
+fn intern_triple(datastore: &mut Datastore, triple: oxrdf::Triple) -> Option<Triple> {
+    let subject = intern_subject(datastore, triple.subject);
+    let predicate = intern_named_node(datastore, triple.predicate.into_string());
+    let obj = intern_term(datastore, triple.object)?;
+    Some(Triple {
+        subject,
+        predicate,
+        obj,
+    })
+}
+
+fn intern_blank_node(datastore: &mut Datastore, node: &oxrdf::BlankNode) -> GraphElementId {
+    datastore
+        .resources
+        .get_or_create_named_anon_resource(node.as_str())
 }
 
 fn intern_named_node(datastore: &mut Datastore, iri: String) -> GraphElementId {
@@ -202,20 +148,14 @@ fn intern_named_node(datastore: &mut Datastore, iri: String) -> GraphElementId {
 fn intern_subject(datastore: &mut Datastore, subject: NamedOrBlankNode) -> GraphElementId {
     match subject {
         NamedOrBlankNode::NamedNode(node) => intern_named_node(datastore, node.into_string()),
-        NamedOrBlankNode::BlankNode(node) => datastore
-            .resources
-            .get_or_create_named_anon_resource(node.into_string()),
+        NamedOrBlankNode::BlankNode(node) => intern_blank_node(datastore, &node),
     }
 }
 
 fn intern_term(datastore: &mut Datastore, term: Term) -> Option<GraphElementId> {
     match term {
         Term::NamedNode(node) => Some(intern_named_node(datastore, node.into_string())),
-        Term::BlankNode(node) => Some(
-            datastore
-                .resources
-                .get_or_create_named_anon_resource(node.into_string()),
-        ),
+        Term::BlankNode(node) => Some(intern_blank_node(datastore, &node)),
         Term::Literal(lit) => Some(datastore.add_literal_resource(convert_literal(lit))),
         // RDF 1.2 triple term (`<<( s p o )>>`), object position only: oxrdf
         // 0.3.3's `Triple::subject` is typed `NamedOrBlankNode`, which cannot

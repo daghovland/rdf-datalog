@@ -860,7 +860,10 @@ fn parse_group_graph_pattern_contents<'a>(
             if remaining.starts_with("[]") {
                 let (r, _) = tag("[]")(remaining)?;
                 let (r, _) = sp(r)?;
-                let bn_var = Term::Variable(format!("__bn_{}", blank_node_counter));
+                let bn_var = Term::Variable(format!(
+                    "{BLANK_NODE_VARIABLE_PREFIX}{}",
+                    blank_node_counter
+                ));
                 blank_node_counter += 1;
                 let (r, inner_comps) =
                     parse_predobj_pairs(ctx, &mut blank_node_counter, &bn_var, r)?;
@@ -888,7 +891,10 @@ fn parse_group_graph_pattern_contents<'a>(
                 let (r, _) = char('[')(remaining)?;
                 let (r, _) = sp(r)?;
                 // Generate a fresh internal variable for the blank node
-                let bn_var = Term::Variable(format!("__bn_{}", blank_node_counter));
+                let bn_var = Term::Variable(format!(
+                    "{BLANK_NODE_VARIABLE_PREFIX}{}",
+                    blank_node_counter
+                ));
                 blank_node_counter += 1;
                 // Parse predicate-object pairs inside [ ... ] with the blank node as subject
                 let (r, inner_comps) =
@@ -980,13 +986,13 @@ fn parse_object_term<'a>(
 ) -> IResult<&'a str, (Term, Vec<QueryComponent>)> {
     if input.starts_with('[') {
         if let Some(rest) = input.strip_prefix("[]") {
-            let bn_var = Term::Variable(format!("__bn_{}", *counter));
+            let bn_var = Term::Variable(format!("{BLANK_NODE_VARIABLE_PREFIX}{}", *counter));
             *counter += 1;
             return Ok((rest, (bn_var, Vec::new())));
         }
         let (r, _) = char('[')(input)?;
         let (r, _) = sp(r)?;
-        let bn_var = Term::Variable(format!("__bn_{}", *counter));
+        let bn_var = Term::Variable(format!("{BLANK_NODE_VARIABLE_PREFIX}{}", *counter));
         *counter += 1;
         let (r, inner_comps) = parse_predobj_pairs(ctx, counter, &bn_var, r)?;
         let (r, _) = sp(r)?;
@@ -1511,11 +1517,7 @@ fn parse_term<'a>(ctx: &'a ParserContext) -> impl Fn(&'a str) -> IResult<&'a str
                 Term::Constant(GraphElement::GraphLiteral(lit))
             }),
             // Blank node _:label
-            map(parse_blank_node, |id| {
-                Term::Constant(GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(
-                    id,
-                )))
-            }),
+            map(parse_blank_node, Term::Variable),
         ))
         .parse(input)
     }
@@ -1955,15 +1957,24 @@ fn parse_boolean_literal(input: &str) -> IResult<&str, RdfLiteral> {
     .parse(input)
 }
 
-fn parse_blank_node(input: &str) -> IResult<&str, u32> {
-    // _:label — we hash the label to a u32 (simple but deterministic within a parse)
+/// Parse `_:label` into the name of a hidden variable.
+///
+/// In a graph pattern a blank node acts as a variable that is not part of the
+/// solution (SPARQL 1.1 §4.1.4); in a template it stands for a new node per
+/// solution. Both read the name with [`is_blank_node_variable`].
+fn parse_blank_node(input: &str) -> IResult<&str, String> {
     let (input, _) = tag("_:")(input)?;
     let (input, label) = take_while1(|c: char| c.is_alphanumeric() || c == '_')(input)?;
-    // Simple stable hash
-    let hash = label
-        .bytes()
-        .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
-    Ok((input, hash | 0x8000_0000))
+    // The extra underscore keeps labels apart from the numbers given to `[]`.
+    Ok((input, format!("{BLANK_NODE_VARIABLE_PREFIX}_{label}")))
+}
+
+const BLANK_NODE_VARIABLE_PREFIX: &str = "__bn_";
+
+/// Whether `name` is a variable that stands for a blank node (`_:label`, `[]`)
+/// in the query text.
+pub fn is_blank_node_variable(name: &str) -> bool {
+    name.starts_with(BLANK_NODE_VARIABLE_PREFIX)
 }
 
 // ── FILTER ───────────────────────────────────────────────────────────────────

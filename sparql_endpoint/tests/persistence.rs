@@ -298,9 +298,8 @@ async fn persist_preloaded_data_visible_with_persistence_enabled() {
 
 /// Pre-loaded data must still be visible after a server restart with persistence.
 ///
-/// Bug #66: data loaded via --data is not in the changelog, so it would vanish
-/// on restart unless the server re-loads the files.  This test verifies the
-/// design where changelog mutations are applied ON TOP of the pre-loaded store.
+/// Loading the same file again at the restart does no harm. That the file is not
+/// needed again is tested in `startup_data.rs` (decision 50).
 /// See: https://github.com/daghovland/rdf-datalog/issues/66
 #[tokio::test]
 async fn persist_preloaded_data_visible_after_restart() {

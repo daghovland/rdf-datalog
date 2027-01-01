@@ -46,16 +46,11 @@ Contact: hovlanddag@gmail.com
 //!   to a frame's own entity declaration, so an assertion about an unrelated
 //!   subject has no frame form to serialize into).
 //!
-//! Anonymous individuals (`Individual::AnonymousIndividual(u32)`) are
-//! serialized as `_:b<id>`; since ids are assigned by first-occurrence order
-//! during parsing and this serializer preserves axiom order when building
-//! frame groups, round-tripping a document with a single anonymous individual
-//! reproduces the same id. Documents with several anonymous individuals are
-//! not guaranteed to reproduce the *same* ids after a round-trip (grouping by
-//! entity can reorder which `_:bN` label is seen first), only equivalent
-//! *structure* once ids are considered abstractly — see the round-trip test
-//! file for how this is scoped down to single-anonymous-individual fixtures.
+//! Anonymous individuals are written as `_:` and the label of their blank node.
+//! Reading the output back gives other nodes, since it is a new document, so a
+//! round trip preserves the ontology only up to renaming of these.
 
+use ingress::BlankNode;
 use owl_ontology::{
     Annotation, AnnotationAxiom, AnnotationValue, Assertion, ClassAxiom, ClassExpression,
     DataPropertyAxiom, DataRange, Entity, FullIri, Individual, ObjectPropertyAxiom,
@@ -185,7 +180,7 @@ fn log_skip(reason: &str) {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum IndividualKey {
     Named(String),
-    Anon(u32),
+    Anon(BlankNode),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -816,7 +811,7 @@ fn individual_key(ind: &Individual) -> IndividualKey {
 fn fmt_individual_key(k: &IndividualKey) -> String {
     match k {
         IndividualKey::Named(iri) => format!("<{iri}>"),
-        IndividualKey::Anon(id) => format!("_:b{id}"),
+        IndividualKey::Anon(node) => format!("_:{node}"),
     }
 }
 

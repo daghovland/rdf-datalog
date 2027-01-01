@@ -69,6 +69,9 @@ Storage locations (local disk, Docker volumes, Kubernetes PVCs) and caveats
 (NFS, cloud object storage) are documented in
 [`PERSISTENCE_PLAN.md`](PERSISTENCE_PLAN.md).
 
+Files given on the command line are added to the saved facts and saved too, see
+[Loading files with durable storage](../user/deployment.md#loading-files-with-durable-storage).
+
 #### Azure Blob Storage snapshot backend ([#504](https://github.com/daghovland/rdf-datalog/issues/504))
 
 `redb` always operates on a local file — a Blob Storage object cannot be

@@ -11,15 +11,14 @@ Contact: hovlanddag@gmail.com
 //! resolution only has two cases.
 
 use crate::tokens::{is_ident_char, punct, sp, tok};
-use ingress::IriReference;
+use ingress::{BlankNode, BlankNodeScope, IriReference};
 use nom::IResult;
 use owl_ontology::FullIri;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Parsing state threaded through a whole document: prefix map (keyed by
-/// prefix name, `""` for the default `:` prefix) and blank-node-label ->
-/// anonymous-individual-id assignment (stable within one parse call).
+/// prefix name, `""` for the default `:` prefix) and the document's blank nodes.
 /// Mirrors `manchester_parser::iri::ParserContext`, minus its
 /// `data_property_iris` pre-scan set: Functional-Style Syntax's
 /// `Keyword(args...)` tagging means object- vs. data-property positions are
@@ -28,8 +27,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct ParserContext {
     pub prefixes: RefCell<HashMap<String, String>>,
-    next_anon_individual: Cell<u32>,
-    blank_node_labels: RefCell<HashMap<String, u32>>,
+    blank_nodes: RefCell<BlankNodeScope>,
 }
 
 impl ParserContext {
@@ -55,18 +53,9 @@ impl ParserContext {
         self.prefixes.borrow().get(prefix).cloned()
     }
 
-    /// Assign (or look up) a stable numeric id for a blank node label
-    /// (`_:label`), for use as `Individual::AnonymousIndividual`.
-    pub fn anon_individual_for_label(&self, label: &str) -> u32 {
-        if let Some(id) = self.blank_node_labels.borrow().get(label) {
-            return *id;
-        }
-        let id = self.next_anon_individual.get();
-        self.next_anon_individual.set(id + 1);
-        self.blank_node_labels
-            .borrow_mut()
-            .insert(label.to_string(), id);
-        id
+    /// The blank node that `label` (from `_:label`) stands for in this document.
+    pub fn anon_individual_for_label(&self, label: &str) -> BlankNode {
+        self.blank_nodes.borrow_mut().node_for_label(label)
     }
 }
 

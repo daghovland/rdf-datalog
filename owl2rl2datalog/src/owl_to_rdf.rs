@@ -120,21 +120,8 @@ pub fn owl2rdf(datastore: &mut Datastore, ontology: &Ontology) -> RdfTranslation
 
 /// Intern an `Individual` as a `GraphElementId`.
 ///
-/// Named individuals become IRI nodes. Anonymous individuals are routed
-/// through [`dag_rdf::GraphElementManager::get_or_create_named_anon_resource`]
-/// keyed by a namespaced string derived from the parser-assigned id (rather
-/// than reusing that raw `u32` directly as the `AnonymousBlankNode` id). That
-/// method dedups by string key — so repeated references to the same anonymous
-/// individual within one ontology still intern to the same node — and on a
-/// cache miss allocates a fresh id from
-/// `GraphElementManager::anon_resource_count`, the single monotonic counter
-/// that also backs [`Datastore::new_anonymous_blank_node`] (used by
-/// Turtle/TriG/N-Triples/JSON-LD blank-node ingestion). Since both sources draw
-/// from that one counter, an anonymous individual's id can never numerically
-/// collide with an RDF-ingested blank node's id regardless of allocation order,
-/// fixing [#183](https://github.com/daghovland/rdf-datalog/issues/183). The
-/// `owl-anon-individual#` prefix guards against a string-key collision with a
-/// raw Turtle blank-node label happening to equal the bare id.
+/// An anonymous individual is its blank node, so it is the same node here as in
+/// the rules compiled from the ontology (decision 43).
 pub(crate) fn intern_individual(
     datastore: &mut Datastore,
     individual: &Individual,
@@ -143,9 +130,7 @@ pub(crate) fn intern_individual(
         Individual::NamedIndividual(FullIri(iri)) => {
             datastore.add_node_resource(RdfResource::Iri(iri.clone()))
         }
-        Individual::AnonymousIndividual(id) => datastore
-            .resources
-            .get_or_create_named_anon_resource(format!("owl-anon-individual#{id}")),
+        Individual::AnonymousIndividual(node) => datastore.resources.add_blank_node(*node),
     }
 }
 
@@ -353,10 +338,9 @@ impl<'a> Translator<'a> {
     fn named_class(&mut self, expr: &ClassExpression) -> Option<GraphElementId> {
         match expr {
             ClassExpression::ClassName(iri) => Some(self.full_iri(iri)),
-            ClassExpression::AnonymousClass(id) => Some(
-                self.datastore
-                    .add_node_resource(RdfResource::AnonymousBlankNode(*id)),
-            ),
+            ClassExpression::AnonymousClass(id) => {
+                Some(self.datastore.resources.add_blank_node(*id))
+            }
             _ => None,
         }
     }
@@ -366,10 +350,9 @@ impl<'a> Translator<'a> {
     fn named_object_property(&mut self, prop: &ObjectPropertyExpression) -> Option<GraphElementId> {
         match prop {
             ObjectPropertyExpression::NamedObjectProperty(iri) => Some(self.full_iri(iri)),
-            ObjectPropertyExpression::AnonymousObjectProperty(id) => Some(
-                self.datastore
-                    .add_node_resource(RdfResource::AnonymousBlankNode(*id)),
-            ),
+            ObjectPropertyExpression::AnonymousObjectProperty(id) => {
+                Some(self.datastore.resources.add_blank_node(*id))
+            }
             _ => None,
         }
     }

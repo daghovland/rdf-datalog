@@ -89,7 +89,7 @@ Contact: hovlanddag@gmail.com
 //! already tracked by [#177](https://github.com/daghovland/rdf-datalog/issues/177)'s
 //! own follow-up scope, not this issue.
 
-use dag_rdf::{DEFAULT_GRAPH_ELEMENT_ID, Datastore};
+use dag_rdf::{BlankNode, DEFAULT_GRAPH_ELEMENT_ID, Datastore};
 use owl_ontology::{
     Annotation, AnnotationValue, Assertion, Axiom, ClassAxiom, ClassExpression, Entity, Individual,
 };
@@ -227,7 +227,7 @@ Individual: _:c
 /// Run the full 7-step pipeline described in the module doc comment, and
 /// return the round-tripped Manchester Syntax text.
 ///
-/// `allowed_skips` lists the exact `RdfTranslationReport::skipped` messages
+/// `allowed_skips` lists how the `RdfTranslationReport::skipped` messages start that
 /// this fixture is expected to produce (e.g. the by-design "no RDF
 /// declaration for an anonymous individual" gap for [`ANON_OMN`], see
 /// `full_pipeline_roundtrips_single_anonymous_individual`'s doc comment) —
@@ -242,7 +242,7 @@ fn roundtrip(omn: &str, allowed_skips: &[&str]) -> String {
     let unexpected: Vec<&String> = report
         .skipped
         .iter()
-        .filter(|s| !allowed_skips.contains(&s.as_str()))
+        .filter(|s| !allowed_skips.iter().any(|allowed| s.starts_with(allowed)))
         .collect();
     assert!(
         unexpected.is_empty(),
@@ -273,7 +273,7 @@ fn roundtrip(omn: &str, allowed_skips: &[&str]) -> String {
 /// `rdf_canon`'s quad-shaped canonicalisation).
 #[derive(Default)]
 struct AnonRenumberer {
-    map: HashMap<u32, u32>,
+    map: HashMap<BlankNode, BlankNode>,
     next: u32,
 }
 
@@ -284,9 +284,8 @@ impl AnonRenumberer {
             Individual::AnonymousIndividual(id) => {
                 let next = &mut self.next;
                 let new_id = *self.map.entry(*id).or_insert_with(|| {
-                    let assigned = *next;
                     *next += 1;
-                    assigned
+                    BlankNode::unscoped(*next)
                 });
                 Individual::AnonymousIndividual(new_id)
             }
@@ -515,10 +514,7 @@ fn full_pipeline_roundtrips_rich_tbox_and_abox() {
 /// preserve.
 #[test]
 fn full_pipeline_roundtrips_single_anonymous_individual() {
-    let roundtripped = roundtrip(
-        ANON_OMN,
-        &["declaration of anonymous individual: AnonymousIndividual(0)"],
-    );
+    let roundtripped = roundtrip(ANON_OMN, &["declaration of anonymous individual"]);
 
     let without_individual_decls = |set: HashSet<Axiom>| -> HashSet<Axiom> {
         set.into_iter()
@@ -577,11 +573,7 @@ fn full_pipeline_roundtrips_single_anonymous_individual() {
 /// [`full_pipeline_roundtrips_rich_tbox_and_abox`], which has none at all.
 #[test]
 fn full_pipeline_roundtrips_multiple_anonymous_individuals() {
-    let allowed_skips = [
-        "declaration of anonymous individual: AnonymousIndividual(0)",
-        "declaration of anonymous individual: AnonymousIndividual(1)",
-        "declaration of anonymous individual: AnonymousIndividual(2)",
-    ];
+    let allowed_skips = ["declaration of anonymous individual"];
     let roundtripped = roundtrip(ANON_MULTI_OMN, &allowed_skips);
 
     // Sanity checks: the constructs this fixture specifically targets must
@@ -634,7 +626,7 @@ fn full_pipeline_roundtrips_multiple_anonymous_individuals() {
     let unexpected_original: Vec<&String> = original_report
         .skipped
         .iter()
-        .filter(|s| !allowed_skips.contains(&s.as_str()))
+        .filter(|s| !allowed_skips.iter().any(|allowed| s.starts_with(allowed)))
         .collect();
     assert!(
         unexpected_original.is_empty(),
@@ -648,7 +640,7 @@ fn full_pipeline_roundtrips_multiple_anonymous_individuals() {
     let unexpected_roundtripped: Vec<&String> = roundtripped_report
         .skipped
         .iter()
-        .filter(|s| !allowed_skips.contains(&s.as_str()))
+        .filter(|s| !allowed_skips.iter().any(|allowed| s.starts_with(allowed)))
         .collect();
     assert!(
         unexpected_roundtripped.is_empty(),

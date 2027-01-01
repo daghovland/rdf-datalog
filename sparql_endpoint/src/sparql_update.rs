@@ -17,12 +17,14 @@ use crate::pending_delta::PendingDelta;
 use crate::persistence::{LogEntry, clear_graph_entry, delete_quad_entry, insert_quad_entry};
 use crate::reasoner_delta::{DeltaError, apply_reasoner_delta, extensional_graph_quads};
 use dag_rdf::ingress::{DEFAULT_GRAPH_ELEMENT_ID, GraphElementId};
-use dag_rdf::{Datastore, GraphElement, IriReference, RdfResource, ingress};
+use dag_rdf::{
+    BlankNode, BlankNodeScope, Datastore, GraphElement, IriReference, RdfResource, ingress,
+};
 use datalog::IncrementalReasoner;
 use sparql_parser::ast::{Query, QueryComponent, Term, TriplePattern};
 use sparql_parser::{
     NetworkPolicy, ParseFailureInfo, ParserContext, QueryResult, SolutionRow, describe_parse_error,
-    execute, parse_query,
+    execute, is_blank_node_variable, parse_query,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -1523,9 +1525,25 @@ fn parse_template(
 
 /// Resolve a template `Term` against a solution row, returning `None` if the
 /// term is an unbound variable (in which case the ground triple is skipped).
-fn resolve_term(term: &Term, row: &SolutionRow) -> Option<GraphElement> {
+///
+/// `blank_nodes` holds the new nodes made for this row (§3.1.3 of SPARQL 1.1
+/// Update: a blank node in an INSERT template is a new node per solution).
+fn resolve_term(
+    term: &Term,
+    row: &SolutionRow,
+    blank_nodes: &mut HashMap<String, BlankNode>,
+    new_nodes: &mut BlankNodeScope,
+) -> Option<GraphElement> {
     match term {
         Term::Constant(elem) => Some(elem.clone()),
+        Term::Variable(name) if is_blank_node_variable(name) => {
+            let node = blank_nodes
+                .entry(name.clone())
+                .or_insert_with(|| new_nodes.new_node());
+            Some(GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(
+                *node,
+            )))
+        }
         Term::Variable(name) => row.get(name).cloned(),
         // RDF 1.2 triple terms in UPDATE templates are out of scope for
         // phase R3 (#146, epic #143); skip rather than emit something wrong.
@@ -1541,11 +1559,14 @@ fn materialise_template(
     rows: &[SolutionRow],
 ) -> Vec<(GraphElement, GraphElement, GraphElement)> {
     let mut out = Vec::new();
+    let mut new_nodes = BlankNodeScope::fresh();
     for row in rows {
+        let mut blank_nodes = HashMap::new();
+        let mut resolve = |term| resolve_term(term, row, &mut blank_nodes, &mut new_nodes);
         for pattern in triples {
-            let s = resolve_term(&pattern.subject, row);
-            let p = resolve_term(&pattern.predicate, row);
-            let o = resolve_term(&pattern.object, row);
+            let s = resolve(&pattern.subject);
+            let p = resolve(&pattern.predicate);
+            let o = resolve(&pattern.object);
             if let (Some(s), Some(p), Some(o)) = (s, p, o) {
                 out.push((s, p, o));
             }

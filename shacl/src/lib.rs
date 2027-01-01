@@ -573,8 +573,7 @@ fn intern_result_term(ds: &mut Datastore, s: &str) -> GraphElementId {
         let iri = s.trim_start_matches('<').trim_end_matches('>');
         graph::intern_iri(ds, iri)
     } else if let Some(label) = s.strip_prefix("_:") {
-        ds.resources
-            .get_or_create_named_anon_resource(label.to_string())
+        ds.resources.get_or_create_named_anon_resource(label)
     } else {
         ds.add_literal_resource(dag_rdf::RdfLiteral::LiteralString(s.to_string()))
     }

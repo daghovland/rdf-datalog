@@ -165,6 +165,31 @@ pub fn load_file(datastore: &mut Datastore, path: &Path) -> Result<(), String> {
     }
 }
 
+/// What to warn about when files are given on the command line of a server with
+/// persistence: `facts` if there are data files, mappings or templates, and
+/// `ontologies` if there are ontologies.
+///
+/// Every start loads and saves these files again (decision 50).
+pub fn startup_files_warning(facts: bool, ontologies: bool) -> Option<String> {
+    let mut warning = String::new();
+    if facts {
+        warning += "Facts from --data, --mapping and --ottr are saved in the data directory, and \
+                    loaded again at every start with these flags. Each load adds new copies of \
+                    the blank nodes, and brings back facts that were deleted. Leave the flags \
+                    out once the files are loaded.";
+    }
+    if ontologies {
+        if facts {
+            warning += "\n";
+        }
+        // The rules: https://github.com/daghovland/rdf-datalog/issues/938
+        warning += "Facts from --ontology are saved in the data directory, but its rules are not \
+                    saved. Keep the flag if you need the reasoning. Each start adds new copies \
+                    of the blank nodes in the ontology.";
+    }
+    (!warning.is_empty()).then_some(warning)
+}
+
 /// Determine which (if any) frame-based/XML OWL parser should handle `path`,
 /// returning a normalized extension tag (`"omn"`, `"ofn"`, or `"owx"`) for
 /// [`parse_frame_ontology_file`], or `None` for RDF-native extensions that
@@ -552,7 +577,7 @@ pub fn format_results(result: &SelectResult, format: &OutputFormat) -> String {
 pub fn graph_element_display(el: &GraphElement) -> String {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => format!("<{}>", iri.0),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:b{}", id),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:{}", id),
         GraphElement::GraphLiteral(lit) => rdf_literal_display(lit),
         // Triple terms: display using interned IDs; full RDF 1.2 display tracked in #143.
         GraphElement::TripleTerm(k) => format!("<<( {} {} {} )>>", k.subject, k.predicate, k.obj),
@@ -644,7 +669,7 @@ fn format_table(result: &SelectResult) -> String {
 fn graph_element_raw_value(el: &GraphElement) -> String {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => iri.0.clone(),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:b{}", id),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => format!("_:{}", id),
         GraphElement::GraphLiteral(lit) => match lit {
             RdfLiteral::LiteralString(s) => s.clone(),
             RdfLiteral::LangLiteral { literal, .. } => literal.clone(),
@@ -733,7 +758,7 @@ fn element_to_json(el: &GraphElement) -> String {
             format!("{{\"type\":\"uri\",\"value\":\"{}\"}}", json_escape(iri))
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => {
-            format!("{{\"type\":\"bnode\",\"value\":\"b{}\"}}", id)
+            format!("{{\"type\":\"bnode\",\"value\":\"{}\"}}", id)
         }
         GraphElement::GraphLiteral(lit) => literal_to_json(lit),
         // Triple terms: JSON representation tracked in #143.

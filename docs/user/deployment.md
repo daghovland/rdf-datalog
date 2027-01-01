@@ -92,6 +92,38 @@ CLI flags take precedence over environment variables.
 | `DAGALOG_OIDC_BROWSER_FLOW` | `--oidc-browser-flow` | `msal` | Which sign-in flow `--oidc-browser-client-id` activates: `msal` (Azure Entra ID via MSAL.js) or `oidc-pkce` (generic Authorization Code + PKCE, for Google/Keycloak/Auth0/any OIDC provider) |
 | `DAGALOG_CORS_ALLOW_ORIGIN` | `--cors-allow-origin` | *(none)* | Origin(s) allowed to make cross-origin state-changing requests (comma-separated) |
 
+### Loading files with durable storage
+
+With `--data-dir`, you only load a file once. Facts from files on the command
+line are saved, just like facts you upload over HTTP:
+
+```sh
+dagalog --serve --data-dir /var/lib/dagalog --data data.ttl   # first start
+dagalog --serve --data-dir /var/lib/dagalog                   # from then on
+```
+
+If you keep the flag, the file is loaded again at every start, and the server
+prints a warning. Loading a file again has the same effect as uploading it again:
+
+- Facts about IRIs are not duplicated, but deleted ones come back.
+- Blank nodes are duplicated. A blank node has no identity outside the document
+  it was read from, so each load gives new ones.
+
+To load a new version of a file without duplicates, replace the graph with a
+`PUT` request to the
+[Graph Store endpoint](https://www.w3.org/TR/sparql11-http-rdf-update/#http-put),
+or use IRIs instead of blank nodes.
+
+The exception is `--ontology` and `--rules`: their rules are not saved, so keep
+those flags if you need the reasoning
+([#938](https://github.com/daghovland/rdf-datalog/issues/938)).
+
+**Upgrading:** versions where blank node labels look like `_:b1` did not save
+facts from files on the command line. Start the new version once with the same
+flags as before, and then leave them out. Facts from the files that you had
+deleted come back at that first start, and earlier updates to blank nodes in the
+files no longer apply to them.
+
 ---
 
 ## Authentication

@@ -60,7 +60,7 @@ fn get_obj_prop_pattern(
             ))
         }
         ObjectPropertyExpression::AnonymousObjectProperty(id) => {
-            let role_id = resources.add_node_resource(RdfResource::AnonymousBlankNode(*id));
+            let role_id = resources.add_blank_node(*id);
             Some(get_default_graph_pattern(
                 Term::Variable(subject_var.to_owned()),
                 Term::Resource(role_id),
@@ -86,7 +86,7 @@ fn get_class_expression_ids(
             vec![resources.add_node_resource(RdfResource::Iri(iri.clone()))]
         }
         ClassExpression::AnonymousClass(id) => {
-            vec![resources.add_node_resource(RdfResource::AnonymousBlankNode(*id))]
+            vec![resources.add_blank_node(*id)]
         }
         ClassExpression::ObjectIntersectionOf(classes) => classes
             .iter()

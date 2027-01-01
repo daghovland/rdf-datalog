@@ -13,28 +13,26 @@ Contact: hovlanddag@gmail.com
 //! `owl_functional_parser`'s `ParserContext`, prefixes don't need interior
 //! mutability -- the whole document is already parsed into a tree by
 //! `roxmltree::Document::parse`, so they're collected once, up front.
-//! `AnonymousIndividual` label -> numeric-id assignment (#608) does need
+//! `AnonymousIndividual` label resolution (#608) does need
 //! interior mutability, since it's discovered lazily while descending into
 //! `Individual`/`AnnotationValue` positions rather than collected in one
 //! up-front pass like prefixes are -- so `Prefixes` (kept as one struct
 //! threaded everywhere a `&Prefixes` was already threaded, rather than
 //! introducing a second parameter into every function in this crate) grew
-//! a `next_anon`/`labels` pair mirroring
+//! a `blank_nodes` field mirroring
 //! `owl_functional_parser::iri::ParserContext::anon_individual_for_label`.
 
+use ingress::{BlankNode, BlankNodeScope};
 use owl_ontology::FullIri;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Prefix map (`""` for the default `:` prefix -> namespace IRI) plus
-/// per-document `<AnonymousIndividual nodeID="...">` label -> numeric-id
-/// assignment. One instance is built per [`crate::parse`] call, so ids are
-/// scoped per document automatically.
+/// the document's blank nodes. One instance is built per document.
 #[derive(Default)]
 pub(crate) struct Prefixes {
     map: HashMap<String, String>,
-    next_anon: Cell<u32>,
-    labels: RefCell<HashMap<String, u32>>,
+    blank_nodes: RefCell<BlankNodeScope>,
 }
 
 impl Prefixes {
@@ -50,18 +48,10 @@ impl Prefixes {
         self.map.insert(name, iri);
     }
 
-    /// Assign (or look up) a stable numeric id for an `<AnonymousIndividual
-    /// nodeID="...">` label, for use as `Individual::AnonymousIndividual`
-    /// / `GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(..))`.
-    /// The same label always resolves to the same id within one document.
-    pub(crate) fn anon_individual_for_label(&self, label: &str) -> u32 {
-        if let Some(id) = self.labels.borrow().get(label) {
-            return *id;
-        }
-        let id = self.next_anon.get();
-        self.next_anon.set(id + 1);
-        self.labels.borrow_mut().insert(label.to_string(), id);
-        id
+    /// The blank node that the `nodeID` of an `<AnonymousIndividual>` stands
+    /// for in this document.
+    pub(crate) fn anon_individual_for_label(&self, label: &str) -> BlankNode {
+        self.blank_nodes.borrow_mut().node_for_label(label)
     }
 }
 

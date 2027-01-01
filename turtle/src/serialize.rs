@@ -40,7 +40,7 @@ fn subject_term(store: &Datastore, elem: &GraphElement) -> Option<String> {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => {
             Some(format!("<{}>", escape_iri(&iri.0)))
         }
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:b{id}")),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:{id}")),
         // Literals cannot be a subject (RDF data model), triple term or not.
         GraphElement::GraphLiteral(_) => None,
         // RDF 1.2 embedded triple. Parser support for triple terms in
@@ -65,7 +65,7 @@ fn object_term(store: &Datastore, elem: &GraphElement) -> Option<String> {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => {
             Some(format!("<{}>", escape_iri(&iri.0)))
         }
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:b{id}")),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:{id}")),
         GraphElement::GraphLiteral(lit) => Some(format_literal(lit)),
         // RDF 1.2 embedded triple ("triple term"). Object-position triple
         // terms are produced by the Turtle parser today (#145); epic #143.
@@ -337,7 +337,7 @@ fn graph_term(elem: &GraphElement) -> Option<String> {
             }
             Some(format!("<{}>", escape_iri(&iri.0)))
         }
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:b{id}")),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(id)) => Some(format!("_:{id}")),
         _ => None,
     }
 }

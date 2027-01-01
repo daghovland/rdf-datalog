@@ -32,8 +32,10 @@ Contact: hovlanddag@gmail.com
 //! 1. Open (or create) the redb file at `<data-dir>/<db-file>`.
 //! 2. `redb` automatically replays its own WAL for any committed-but-not-
 //!    checkpointed transactions from a previous crash.
-//! 3. Call `QuadChangelog::replay()` to iterate all log entries and apply them
-//!    to a fresh in-memory `Datastore`.
+//! 3. [`QuadChangelog::replay_into`] adds the saved facts to the store that
+//!    holds the facts loaded at startup (`--data` etc.).
+//! 4. Startup facts that are not saved yet are appended to the log, once the
+//!    rules have accepted them (decision 50).
 //!
 //! ### Compaction note
 //!
@@ -43,7 +45,7 @@ Contact: hovlanddag@gmail.com
 //! [#904](https://github.com/daghovland/rdf-datalog/issues/904)).
 
 use dag_rdf::{
-    Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
+    BlankNode, Datastore, GraphElement, IriReference, RdfLiteral, RdfResource,
     ingress::{DEFAULT_GRAPH_ELEMENT_ID, Quad},
 };
 use ingress::{
@@ -52,6 +54,7 @@ use ingress::{
 };
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The local `redb` changelog file path for a given `--data-dir`. Shared by
@@ -76,7 +79,14 @@ const QUAD_LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("quad_log");
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum ElementRepr {
     Iri(String),
+    /// A blank node written before nodes had a scope. No longer written, except
+    /// as a placeholder for triple terms (#143).
     Blank(u32),
+    /// A blank node: the scope of its document, and its number there.
+    ScopedBlank {
+        scope: u64,
+        local: u32,
+    },
     /// Plain string literal (`xsd:string`).
     LiteralPlain(String),
     /// Language-tagged literal (`rdf:langString`), optionally carrying an
@@ -543,15 +553,41 @@ impl QuadChangelog {
         Ok(ds)
     }
 
-    /// Replay all log entries tagged for dataset `"ds"` INTO an existing
-    /// `Datastore`, layering changelog mutations on top of any data already
-    /// in `ds` (e.g., loaded from files).
+    /// Adds the saved facts of dataset `"ds"` to `ds`, which holds what was
+    /// loaded at startup, and returns the startup facts that are not saved yet.
     ///
-    /// This is used at startup when `--data` files are pre-loaded before enabling
-    /// persistence: the changelog records HTTP-driven mutations that happened during
-    /// previous runs and must be applied on top of the file-based base data.
-    /// See: <https://github.com/daghovland/rdf-datalog/issues/66>
-    pub fn replay_into(&self, ds: &mut Datastore) -> Result<(), String> {
+    /// The result is the same as loading the startup files into the replayed
+    /// store (decision 50), so saved deletions and graph clears do not touch the
+    /// startup facts. The store of the startup files is the one that is kept,
+    /// since compiled rules refer to its ids.
+    pub fn replay_into(&self, ds: &mut Datastore) -> Result<Vec<Quad>, String> {
+        let mut unsaved: HashSet<Quad> = ds.named_graphs.extensional_quads().collect();
+        if unsaved.is_empty() {
+            self.replay_ds_entries(ds)?;
+            return Ok(Vec::new());
+        }
+        let mut saved = Datastore::new(1024);
+        self.replay_ds_entries(&mut saved)?;
+        let mut copy = |id| ds.add_resource(saved.resources.get_graph_element(id).clone());
+        let saved_quads: Vec<Quad> = saved
+            .named_graphs
+            .extensional_quads()
+            .map(|quad| Quad {
+                triple_id: copy(quad.triple_id),
+                subject: copy(quad.subject),
+                predicate: copy(quad.predicate),
+                obj: copy(quad.obj),
+            })
+            .collect();
+        for quad in saved_quads {
+            if !unsaved.remove(&quad) {
+                ds.named_graphs.add_quad(quad);
+            }
+        }
+        Ok(unsaved.into_iter().collect())
+    }
+
+    fn replay_ds_entries(&self, ds: &mut Datastore) -> Result<(), String> {
         for (_, entry) in self.all_entries()? {
             if entry_dataset(&entry) == Some("ds") {
                 apply_entry(ds, &entry);
@@ -733,7 +769,12 @@ pub fn clear_graph_entry(
 pub fn to_repr(el: &GraphElement) -> ElementRepr {
     match el {
         GraphElement::NodeOrEdge(RdfResource::Iri(iri)) => ElementRepr::Iri(iri.0.clone()),
-        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => ElementRepr::Blank(*n),
+        GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(node)) => {
+            ElementRepr::ScopedBlank {
+                scope: node.scope(),
+                local: node.local(),
+            }
+        }
         GraphElement::GraphLiteral(lit) => lit_to_repr(lit),
         // Triple terms: persistence support tracked in #143; emit as blank node placeholder.
         GraphElement::TripleTerm(k) => ElementRepr::Blank(k.subject),
@@ -800,7 +841,12 @@ fn from_repr(repr: &ElementRepr) -> GraphElement {
         ElementRepr::Iri(iri) => {
             GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(iri.clone())))
         }
-        ElementRepr::Blank(n) => GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(*n)),
+        ElementRepr::Blank(n) => {
+            GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(BlankNode::unscoped(*n)))
+        }
+        ElementRepr::ScopedBlank { scope, local } => GraphElement::NodeOrEdge(
+            RdfResource::AnonymousBlankNode(BlankNode::from_parts(*scope, *local)),
+        ),
         ElementRepr::LiteralPlain(s) => {
             GraphElement::GraphLiteral(RdfLiteral::LiteralString(s.clone()))
         }
@@ -1145,7 +1191,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.redb");
 
-        let blank = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(42));
+        let blank = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(
+            BlankNode::from_parts(u64::MAX, 42),
+        ));
 
         {
             let mut cl = QuadChangelog::open(&db_path).unwrap();
@@ -1287,6 +1335,19 @@ mod tests {
             other => panic!("expected InsertQuad, got {other:?}"),
         }
         assert_eq!(entry_dataset(&entry), Some("ds"));
+    }
+
+    /// Blank nodes written before nodes had a scope: equal numbers are the same
+    /// node, and unlike any node made now.
+    #[test]
+    fn blank_nodes_from_before_scopes_are_kept_apart_from_new_ones() {
+        let old = |json| from_repr(&serde_json::from_str(json).unwrap());
+        assert_eq!(old(r#"{"Blank":1}"#), old(r#"{"Blank":1}"#));
+        assert_ne!(old(r#"{"Blank":1}"#), old(r#"{"Blank":2}"#));
+
+        let new = dag_rdf::BlankNodeScope::fresh().new_node();
+        let new = GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(new));
+        assert_ne!(old(r#"{"Blank":1}"#), new);
     }
 
     /// A whole redb table written by a pre-#670 build (rows with no `dataset`

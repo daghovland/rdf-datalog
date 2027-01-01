@@ -19,25 +19,33 @@ Contact: hovlanddag@gmail.com
 //! deliberately excluded — they are not serialized, and both sides would
 //! otherwise trivially agree on them anyway).
 //!
-//! Anonymous-individual ids (`Individual::AnonymousIndividual(u32)`) are
-//! assigned by first-occurrence order during parsing; the serializer walks
-//! axioms in their original order so ids are expected to line up. Fixtures
-//! with more than one anonymous individual are avoided here to sidestep
-//! relying on that ordering guarantee across a grouped/reordered emission.
+//! Fixtures with more than one anonymous individual are avoided, since the
+//! emission may reorder them.
 
-use owl_ontology::Axiom;
+use owl_ontology::Ontology;
 use std::collections::HashSet;
+
+/// The axioms as text, without blank node scopes: every parse has its own.
+fn axioms(ontology: &Ontology) -> HashSet<String> {
+    let without_scopes = |text: String| {
+        let parts = text.split("scope: ");
+        let parts = parts.map(|part| part.trim_start_matches(|c: char| c.is_ascii_digit()));
+        parts.collect::<String>()
+    };
+    let axioms = ontology.axioms.iter();
+    axioms.map(|a| without_scopes(format!("{a:?}"))).collect()
+}
 
 /// Parses `input`, serializes the result, re-parses the serialization, and
 /// asserts the axiom sets of the original and round-tripped ontologies are
 /// equal. Returns the serialized text so callers can add extra assertions.
 fn assert_roundtrip(input: &str) -> String {
     let onto = manchester_parser::parse(input).unwrap_or_else(|e| panic!("parse failed: {e}"));
-    let original: HashSet<Axiom> = onto.axioms.iter().cloned().collect();
+    let original = axioms(&onto);
     let text = manchester_parser::serialize(&onto);
     let reparsed = manchester_parser::parse(&text)
         .unwrap_or_else(|e| panic!("re-parse of serialized output failed: {e}\n---\n{text}"));
-    let round_tripped: HashSet<Axiom> = reparsed.axioms.into_iter().collect();
+    let round_tripped = axioms(&reparsed);
     assert_eq!(
         original, round_tripped,
         "axiom sets differ after round-trip; serialized text was:\n{text}"

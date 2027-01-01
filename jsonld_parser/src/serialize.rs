@@ -133,7 +133,7 @@ fn build_node(ds: &Datastore, subject_id: GraphElementId, quads: &[Quad]) -> Val
     let subject_json = match ds.resources.get_graph_element(subject_id) {
         GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(iri))) => Value::String(iri.clone()),
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => {
-            Value::String(format!("_:b{n}"))
+            Value::String(format!("_:{n}"))
         }
         _ => return Value::Object(node), // skip; @id not inserted, caller will filter
     };
@@ -194,7 +194,7 @@ fn element_to_value(ds: &Datastore, id: GraphElementId) -> Option<Value> {
         }
         GraphElement::NodeOrEdge(RdfResource::AnonymousBlankNode(n)) => {
             let mut m = Map::new();
-            m.insert("@id".to_owned(), Value::String(format!("_:b{n}")));
+            m.insert("@id".to_owned(), Value::String(format!("_:{n}")));
             Some(Value::Object(m))
         }
         GraphElement::GraphLiteral(lit) => Some(literal_to_value(lit)),

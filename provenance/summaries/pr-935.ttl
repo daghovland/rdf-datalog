@@ -1,0 +1,49 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+# Self-authored by the agent that wrote PR #935. Timestamps are from the
+# branch's git log.
+
+ghpull:935 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "Scope blank nodes to their document (#932, #931, #905, #933, #934)" ;
+    bl:number 935 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:932, ghissues:931, ghissues:905, ghissues:933, ghissues:934 .
+
+session:claudeOpus56 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.6" .
+
+session:pr935 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus56 ;
+    prov:used ghissues:932, ghissues:931, ghissues:905, ghissues:933, ghissues:934 ;
+    prov:startedAtTime "2026-12-30T08:43:04Z"^^xsd:dateTime ;
+    prov:endedAtTime "2027-01-01T01:11:17Z"^^xsd:dateTime .
+
+session:pr935Summary a agp:TranscriptSummary ;
+    agp:summaryText "Blank nodes were plain u32 numbers that only meant something inside one GraphElementManager, but code copied them between stores, parsers, the changelog and queries, and the label table was shared by every document read into a store. So _:x in two files, two INSERT DATA requests or a request and a replayed changelog became one node (#932, #905), rules compiled from an ontology used another node than its facts (#931), and CONSTRUCT/INSERT templates and BNODE() could hit stored nodes (#933). Earlier fixes treated one case each: #191 routed anonymous individuals through the shared counter with a prefixed name, and #811 offset federated results by 2^30. The common cause was that a node did not know its document. BlankNode is now a (scope, number) pair made by a BlankNodeScope, so equality is right wherever a node is copied. A document is one act of parsing, with a random scope. With persistence, files on the command line used to be reloaded under the changelog at every start; they are now added to the replayed store and saved like an upload, so that one rule holds for all ways of loading (decision 50). A blank node label in a query pattern is now a hidden variable (#934), reusing what [] already did, and templates turn such variables into new nodes per solution. That also fixed INSERT templates containing [], whose triples were silently dropped. Old changelog entries keep working among themselves in a reserved scope, but no longer match blank nodes of --data files; Dag accepted that limit. Startup facts are saved only after the rules have accepted them, as saved contradictory facts would stop every later start. Output labels became longer (_:b<scope>_<n>)." ;
+    agp:abstractText "Blank nodes carry the scope of their document, so nodes of different files, requests and queries can no longer merge." ;
+    agp:decisionPoint session:pr935IdentityDecision, session:pr935ScopeDecision, session:pr935StartupDecision ;
+    agp:reasoningFor ghpull:935 ;
+    prov:wasGeneratedBy session:pr935 ;
+    prov:wasAttributedTo session:claudeOpus56 .
+
+session:pr935IdentityDecision a agp:Decision ;
+    agp:summaryText "The scope is part of the node itself, in the ingress crate, so that a copied node keeps its identity without any help from the code that copies it. RdfResource stays 24 bytes." ;
+    agp:alternative "Keeping per-store numbers, clearing the label table after each document and translating numbers at every copy was rejected: the change is smaller, but a single forgotten copy brings the bug back, which is how #183, #772, #905 and #932 arose one after another." .
+
+session:pr935ScopeDecision a agp:Decision ;
+    agp:summaryText "The current scope is held by the store and swapped by Datastore::in_new_blank_node_scope while one document is read. Copying a store gives the copy a scope of its own." ;
+    agp:alternative "Passing a BlankNodeScope through every parser function was rejected for the RDF, JSON-LD, RML and OTTR readers, since it would add a parameter to dozens of functions that already receive the store." ;
+    agp:alternative "Renumbering labels for each result, to keep them short, was rejected: labels that are unique everywhere need no mapping in the eight serializers." .
+
+session:pr935StartupDecision a agp:Decision ;
+    agp:summaryText "Every load of a file gets a random scope, and the changelog is replayed before files from the command line are added and saved. Loading a file twice has the same effect however and whenever it is done. The server only warns." ;
+    agp:alternative "A scope hashed from path and content, so that the changelog still matched the nodes of an unchanged --data file, was built first and removed after Dag's review: the result depended on how a file was loaded, and an edited file silently lost its updates." ;
+    agp:alternative "Recording which files had been loaded and skipping them was rejected by Dag as fragile guessing about what the user wants." ;
+    agp:alternative "Removing the redundant copies of blank nodes (leaning) was rejected: checking for them is coNP-complete in general, and two equal descriptions may be meant as two things." .

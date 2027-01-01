@@ -81,7 +81,7 @@ impl PropConstraint {
 #[derive(Debug, Clone)]
 pub enum ElemValue {
     Iri(String),
-    BlankNode(u32),
+    BlankNode(dag_rdf::BlankNode),
     Literal {
         value: String,
         datatype: Option<String>,
@@ -1061,7 +1061,9 @@ pub fn id_to_elem(shapes: &Datastore, id: GraphElementId) -> ElemValue {
             }
         }
         // Triple terms cannot appear as SHACL values; treat as blank node placeholder (#143).
-        GraphElement::TripleTerm(k) => ElemValue::BlankNode(k.subject),
+        GraphElement::TripleTerm(k) => {
+            ElemValue::BlankNode(dag_rdf::BlankNode::unscoped(k.subject))
+        }
     }
 }
 

@@ -626,8 +626,9 @@ pub(crate) fn eval_fn_bnode(
     sub: &PartialSub,
     datastore: &Datastore,
 ) -> Option<GraphElement> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static BNODE_COUNTER: AtomicU32 = AtomicU32::new(0);
+    thread_local! {
+        static NEW_NODES: RefCell<BlankNodeScope> = RefCell::new(BlankNodeScope::fresh());
+    }
     let arg_key = match args.first() {
         Some(arg) => {
             let el = eval_expression_value_inner(arg, sub, datastore)?;
@@ -643,8 +644,8 @@ pub(crate) fn eval_fn_bnode(
             return Some(existing);
         }
     }
-    let id = BNODE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let fresh = GraphElement::NodeOrEdge(dag_rdf::RdfResource::AnonymousBlankNode(id));
+    let node = NEW_NODES.with_borrow_mut(BlankNodeScope::new_node);
+    let fresh = GraphElement::NodeOrEdge(dag_rdf::RdfResource::AnonymousBlankNode(node));
     if let Some(key) = arg_key {
         BNODE_MEMO.with(|c| c.borrow_mut().insert(key, fresh.clone()));
     }

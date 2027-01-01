@@ -1,23 +1,33 @@
-use dag_rdf::{GraphElementManager, IriReference, RdfResource};
+use dag_rdf::{Datastore, GraphElementManager, IriReference, RdfResource};
 
 #[test]
-fn test_blank_node_lifecycle() {
-    let mut manager = GraphElementManager::new(100);
+fn a_blank_node_label_means_one_node_within_its_scope() {
+    let mut ds = Datastore::new(100);
+    let mut two_references = || {
+        ds.in_new_blank_node_scope(|ds| {
+            let resources = &mut ds.resources;
+            (
+                resources.get_or_create_named_anon_resource("x"),
+                resources.get_or_create_named_anon_resource("x"),
+            )
+        })
+    };
+    let (first, first_again) = two_references();
+    let (other, _) = two_references();
 
-    // Create named blank nodes
-    let id1 = manager.get_or_create_named_anon_resource("b1".to_string());
-    let id2 = manager.get_or_create_named_anon_resource("b1".to_string());
+    assert_eq!(first, first_again);
+    assert_ne!(first, other);
+}
 
-    assert_eq!(
-        id1, id2,
-        "Named blank nodes with same name should have same ID"
-    );
-
-    // Reset the map
-    manager.reset_blank_nodes_map();
-
-    let id3 = manager.get_or_create_named_anon_resource("b1".to_string());
-    assert_ne!(id1, id3, "After reset, same name should get a new ID");
+#[test]
+fn a_copied_store_makes_nodes_of_its_own() {
+    let mut original = Datastore::new(100);
+    let mut copy = original.clone();
+    let node = |ds: &mut Datastore| {
+        let id = ds.new_anonymous_blank_node();
+        ds.resources.get_graph_element(id).clone()
+    };
+    assert_ne!(node(&mut original), node(&mut copy));
 }
 
 #[test]

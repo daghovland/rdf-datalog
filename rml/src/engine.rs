@@ -388,7 +388,7 @@ fn eval_function_call(
             let elem = GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(lexical)));
             ds.add_resource(elem)
         }
-        TermType::BlankNode => ds.resources.get_or_create_named_anon_resource(lexical),
+        TermType::BlankNode => ds.resources.get_or_create_named_anon_resource(&lexical),
         TermType::Literal => {
             let lit = match (&fc.language, &fc.datatype) {
                 (Some(lang), _) => RdfLiteral::LangLiteral {
@@ -434,7 +434,7 @@ fn eval_format_function(
             let elem = GraphElement::NodeOrEdge(RdfResource::Iri(IriReference(lexical)));
             ds.add_resource(elem)
         }
-        TermType::BlankNode => ds.resources.get_or_create_named_anon_resource(lexical),
+        TermType::BlankNode => ds.resources.get_or_create_named_anon_resource(&lexical),
         TermType::Literal => {
             let lit = match (&ff.language, &ff.datatype) {
                 (Some(lang), _) => RdfLiteral::LangLiteral {
