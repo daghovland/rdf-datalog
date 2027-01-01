@@ -1,0 +1,30 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:945 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "eli: support hasValue in subclass position (#917)" ;
+    bl:number 945 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:917 .
+
+session:claudeOpus56 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.6" .
+
+session:pr945 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus56 ;
+    prov:used ghissues:917 ;
+    prov:startedAtTime "2027-01-01T12:28:44Z"^^xsd:dateTime ;
+    prov:endedAtTime "2027-01-01T19:44:32Z"^^xsd:dateTime .
+
+session:pr945Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #917: an owl:hasValue restriction as a subclass (`p value i` below some class) derived nothing and only logged an error, although OWL 2 RL allows it and defines it with rule cls-hv2. `p value i` means the same as an existential over p whose filler is the nominal {i}, so the normalisation now hands that form to the helper that already handles existentials in sub-concept position. Nominals in that position work since #914 (#907). This reuse gives inverse properties, and hasValue nested in unions, intersections and existentials, without separate code. The alternative was a ComplexConcept with a fixed object in eli_class_extractor. It would compile to one direct rule, without the helper class for {i}, but needs a new case in the ELI types and rule generator, and only covers what that direct path accepts. A consequence of the choice is a body-less rule that types i with a helper class. Until #913 (PR #944) merges, that helper fact is stored as a base fact, so #944 should merge first. Literal values (DataHasValue) have the same gap in both positions and were filed as #943." ;
+    agp:abstractText "hasValue in subclass position is normalised as an existential whose filler is the nominal of its value (OWL 2 RL rule cls-hv2)." ;
+    agp:reasoningFor ghpull:945 ;
+    prov:wasGeneratedBy session:pr945 ;
+    prov:wasAttributedTo session:claudeOpus56 .

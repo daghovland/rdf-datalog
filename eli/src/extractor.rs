@@ -315,11 +315,12 @@ fn concept_negative_occurrence_normalization(concept: &ClassExpression) -> Vec<F
                 superclass: NormalizedConcept::Bottom,
             }],
         ),
-        ClassExpression::ObjectHasValue(_, _) => {
-            // https://github.com/daghovland/rdf-datalog/issues/917
-            log::error!("objectHasValue in negative position not yet implemented (#917)");
-            (vec![], vec![], vec![])
-        }
+        // `p value i` is `∃p.{i}` (OWL 2 RL/RDF rule `cls-hv2`).
+        ClassExpression::ObjectHasValue(prop, individual) => sub_concept_some_values_from(
+            prop,
+            &ClassExpression::ObjectOneOf(vec![individual.clone()]),
+            concept,
+        ),
         // `{a₁ … aₙ} ⊑ A_C` holds iff every `aᵢ` is an `A_C` (OWL 2 RL/RDF rule `cls-oo`).
         ClassExpression::ObjectOneOf(individuals) => (
             vec![],
@@ -801,7 +802,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_in_subclass_position_derives_instances() {
         // `p value i ⊑ B` (OWL 2 RL/RDF rule `cls-hv2`): only what has a p-edge to i.
         let axiom = ClassAxiom::SubClassOf(vec![], has_value("p", "i"), named("B"));
@@ -819,7 +819,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_of_inverse_property_in_subclass_position_follows_the_edge_backwards() {
         // `(inverse p) value i ⊑ B`: whatever i has a p-edge to is a B.
         let sub = ClassExpression::ObjectHasValue(
@@ -838,7 +837,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn equivalent_has_value_derives_in_both_directions() {
         let axiom = ClassAxiom::EquivalentClasses(vec![], vec![named("B"), has_value("p", "i")]);
         let result = materialise(
@@ -850,7 +848,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_inside_union_in_subclass_position_derives_instances() {
         let sub = ClassExpression::ObjectUnionOf(vec![has_value("p", "i"), named("D")]);
         let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
@@ -863,7 +860,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_inside_intersection_in_subclass_position_requires_the_other_conjunct() {
         let sub = ClassExpression::ObjectIntersectionOf(vec![has_value("p", "i"), named("D")]);
         let axiom = ClassAxiom::SubClassOf(vec![], sub, named("B"));
@@ -881,7 +877,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_as_existential_filler_in_subclass_position_derives_instances() {
         // `∃q.(p value i) ⊑ B`, the case #914 made reachable.
         let sub = ClassExpression::ObjectSomeValuesFrom(
@@ -903,7 +898,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
     fn has_value_on_both_sides_derives_the_superclass_edge() {
         // `p value i ⊑ q value j`
         let axiom = ClassAxiom::SubClassOf(vec![], has_value("p", "i"), has_value("q", "j"));

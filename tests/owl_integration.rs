@@ -1105,7 +1105,6 @@ fn equal_length_named_classes_do_not_share_helper_classes() {
 /// subject with an `ex:p` edge to `ex:i` a derived member of `ex:B` (OWL 2 RL/RDF
 /// rule `cls-hv2`, https://github.com/daghovland/rdf-datalog/issues/917).
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/917"]
 fn has_value_in_subclass_position_types_only_matching_subjects() {
     let ds = reason_over(
         r#"
