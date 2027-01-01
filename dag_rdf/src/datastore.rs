@@ -61,16 +61,12 @@ impl Datastore {
     }
 
     /// Runs `read`, which adds one document to this store, with the blank nodes
-    /// it makes and the labels it looks up taken from `scope`.
+    /// it makes and the labels it looks up taken from a new scope.
     ///
     /// Everything that reads or generates RDF with blank node labels has to
     /// run inside this, or its labels are shared with other documents.
-    pub fn in_blank_node_scope<T>(
-        &mut self,
-        scope: BlankNodeScope,
-        read: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        let outer = std::mem::replace(&mut self.resources.blank_nodes, scope);
+    pub fn in_new_blank_node_scope<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.resources.blank_nodes, BlankNodeScope::fresh());
         let result = read(self);
         self.resources.blank_nodes = outer;
         result

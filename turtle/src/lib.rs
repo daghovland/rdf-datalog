@@ -12,51 +12,14 @@ pub use serialize::{
     serialize_trig_graph,
 };
 
-use dag_rdf::{
-    BlankNodeScope, Datastore, GraphElementId, IriReference, RdfLiteral, RdfResource, Triple,
-};
+use dag_rdf::{Datastore, GraphElementId, IriReference, RdfLiteral, RdfResource, Triple};
 use oxrdf::{GraphName, Literal, NamedOrBlankNode, Term};
 use oxrdfxml::{RdfXmlParseError, RdfXmlParser};
 use oxttl::{NQuadsParser, NTriplesParser, TriGParser, TurtleParseError, TurtleParser};
 use std::io::Read;
 
-/// The RDF syntaxes that [`parse_document`] reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RdfSyntax {
-    Turtle,
-    TriG,
-    NTriples,
-    NQuads,
-}
-
-/// Parses `reader` into `datastore`, taking its blank nodes from `scope`.
-///
-/// Only needed for a document that is read more than once, see
-/// [`BlankNodeScope::for_document`]. All other functions here give every call a
-/// scope of its own.
-pub fn parse_document<R: Read>(
-    datastore: &mut Datastore,
-    reader: R,
-    syntax: RdfSyntax,
-    scope: BlankNodeScope,
-) -> Result<(), TurtleParseError> {
-    match syntax {
-        RdfSyntax::Turtle => add_triples(datastore, scope, TurtleParser::new().for_reader(reader)),
-        RdfSyntax::NTriples => {
-            add_triples(datastore, scope, NTriplesParser::new().for_reader(reader))
-        }
-        RdfSyntax::TriG => add_quads(datastore, scope, TriGParser::new().for_reader(reader)),
-        RdfSyntax::NQuads => add_quads(datastore, scope, NQuadsParser::new().for_reader(reader)),
-    }
-}
-
 pub fn parse_turtle<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    parse_document(
-        datastore,
-        reader,
-        RdfSyntax::Turtle,
-        BlankNodeScope::fresh(),
-    )
+    add_triples(datastore, TurtleParser::new().for_reader(reader))
 }
 
 /// Like [`parse_turtle`] but resolves relative IRIs (e.g. `<#tm>`) against `base_iri`.
@@ -71,36 +34,22 @@ pub fn parse_turtle_with_base<R: Read>(
     let parser = TurtleParser::new()
         .with_base_iri(base_iri)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
-    add_triples(
-        datastore,
-        BlankNodeScope::fresh(),
-        parser.for_reader(reader),
-    )
+    add_triples(datastore, parser.for_reader(reader))
 }
 
 pub fn parse_trig<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    parse_document(datastore, reader, RdfSyntax::TriG, BlankNodeScope::fresh())
+    add_quads(datastore, TriGParser::new().for_reader(reader))
 }
 
 pub fn parse_ntriples<R: Read>(
     datastore: &mut Datastore,
     reader: R,
 ) -> Result<(), TurtleParseError> {
-    parse_document(
-        datastore,
-        reader,
-        RdfSyntax::NTriples,
-        BlankNodeScope::fresh(),
-    )
+    add_triples(datastore, NTriplesParser::new().for_reader(reader))
 }
 
 pub fn parse_nquads<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), TurtleParseError> {
-    parse_document(
-        datastore,
-        reader,
-        RdfSyntax::NQuads,
-        BlankNodeScope::fresh(),
-    )
+    add_quads(datastore, NQuadsParser::new().for_reader(reader))
 }
 
 /// Parse an RDF/XML document (e.g. a `.rdf` file) into `datastore`'s default
@@ -114,11 +63,7 @@ pub fn parse_nquads<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(),
 /// `docs/plans/RDFXML_PARSER_PLAN.md` and epic
 /// [#240](https://github.com/daghovland/rdf-datalog/issues/240).
 pub fn parse_rdfxml<R: Read>(datastore: &mut Datastore, reader: R) -> Result<(), RdfXmlParseError> {
-    add_triples(
-        datastore,
-        BlankNodeScope::fresh(),
-        RdfXmlParser::new().for_reader(reader),
-    )
+    add_triples(datastore, RdfXmlParser::new().for_reader(reader))
 }
 
 /// Like [`parse_rdfxml`] but resolves relative IRIs against `base_iri`,
@@ -135,20 +80,15 @@ pub fn parse_rdfxml_with_base<R: Read>(
     let parser = RdfXmlParser::new()
         .with_base_iri(base_iri)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
-    add_triples(
-        datastore,
-        BlankNodeScope::fresh(),
-        parser.for_reader(reader),
-    )
+    add_triples(datastore, parser.for_reader(reader))
 }
 
 /// Adds the triples of one document to the default graph.
 fn add_triples<E>(
     datastore: &mut Datastore,
-    scope: BlankNodeScope,
     triples: impl Iterator<Item = Result<oxrdf::Triple, E>>,
 ) -> Result<(), E> {
-    datastore.in_blank_node_scope(scope, |datastore| {
+    datastore.in_new_blank_node_scope(|datastore| {
         for triple in triples {
             if let Some(triple) = intern_triple(datastore, triple?) {
                 datastore.add_triple(triple);
@@ -161,10 +101,9 @@ fn add_triples<E>(
 /// Adds the quads of one document. All its graphs share their blank nodes.
 fn add_quads<E>(
     datastore: &mut Datastore,
-    scope: BlankNodeScope,
     quads: impl Iterator<Item = Result<oxrdf::Quad, E>>,
 ) -> Result<(), E> {
-    datastore.in_blank_node_scope(scope, |datastore| {
+    datastore.in_new_blank_node_scope(|datastore| {
         for quad in quads {
             let quad = quad?;
             let graph_name = quad.graph_name.clone();

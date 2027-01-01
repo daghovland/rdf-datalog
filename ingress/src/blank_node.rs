@@ -6,14 +6,11 @@ You should have received a copy of the GNU General Public License along with thi
 Contact: hovlanddag@gmail.com
 */
 
-//! Blank nodes and anonymous individuals are scoped to the document they
-
 //! Blank nodes, scoped to the document they come from.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
-use std::io::Read;
 
 /// A blank node: a number that is unique within one document, together with
 /// that document's scope.
@@ -87,37 +84,11 @@ impl BlankNodeScope {
         }
     }
 
-    /// A scope that differs from all others: the right one for anything that is
-    /// read or generated once.
+    /// A scope that differs from all others. Reading a document again also needs
+    /// a new one (decision 49).
     pub fn fresh() -> Self {
         // Every `RandomState` has its own keys, seeded by the operating system.
         Self::with_id(RandomState::new().hash_one(()))
-    }
-
-    /// The scope of a document that is read again at every start, such as a
-    /// `--data` file. The same name and content always give the same scope, so
-    /// changelog entries from an earlier run still refer to the right nodes.
-    pub fn for_document(name: &str, mut content: impl Read) -> std::io::Result<Self> {
-        // FNV-1a, since the result is compared with scopes stored on disk by
-        // other builds and the standard library's hashers may change.
-        const PRIME: u64 = 0x0000_0100_0000_01b3;
-        let add = |hash: u64, bytes: &[u8]| {
-            bytes
-                .iter()
-                .fold(hash, |h, b| (h ^ u64::from(*b)).wrapping_mul(PRIME))
-        };
-        let mut hash = add(0xcbf2_9ce4_8422_2325, name.as_bytes());
-        // Separates the name from the content; never occurs in UTF-8.
-        hash = add(hash, &[0xff]);
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            match content.read(&mut buffer) {
-                Ok(0) => return Ok(Self::with_id(hash)),
-                Ok(n) => hash = add(hash, &buffer[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
     }
 
     /// Makes a node that differs from all others.

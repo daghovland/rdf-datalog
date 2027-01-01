@@ -56,12 +56,9 @@ impl Prefixes {
 }
 
 /// Collect every `<Prefix name="..." IRI="..."/>` that is a direct child of
-/// the `<Ontology>` root element. Blank nodes are taken from `scope`.
-pub(crate) fn collect_prefixes(root: roxmltree::Node, scope: BlankNodeScope) -> Prefixes {
-    let mut prefixes = Prefixes {
-        blank_nodes: RefCell::new(scope),
-        ..Prefixes::new()
-    };
+/// the `<Ontology>` root element.
+pub(crate) fn collect_prefixes(root: roxmltree::Node) -> Prefixes {
+    let mut prefixes = Prefixes::new();
     for child in root
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "Prefix")

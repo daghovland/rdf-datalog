@@ -242,7 +242,6 @@ fn annotation_on_an_anonymous_individual_stays_on_its_node() {
 
 /// Loading a file again is reading another document (decision 49).
 #[test]
-#[ignore = "red phase, #932: an unchanged file gets the same nodes each time"]
 fn one_file_loaded_twice_is_two_documents() {
     for (name, content) in [("a.ttl", RDF_C.to_owned()), ("a.omn", omn(&[("x", "C")]))] {
         let (_dir, paths) = write_files(&[(name, &content)]);

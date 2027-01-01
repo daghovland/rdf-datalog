@@ -31,19 +31,11 @@ pub struct ParserContext {
 }
 
 impl ParserContext {
-    #[cfg(test)]
-    pub fn new() -> Self {
-        Self::in_scope(BlankNodeScope::fresh())
-    }
-
     /// A fresh context with the standard `rdf:`, `rdfs:`, `owl:`, `xsd:`
     /// prefixes pre-declared; a document's own `Prefix(...)` declarations
-    /// may override any of these. Blank nodes are taken from `scope`.
-    pub fn in_scope(scope: BlankNodeScope) -> Self {
-        let ctx = Self {
-            blank_nodes: RefCell::new(scope),
-            ..Self::default()
-        };
+    /// may override any of these.
+    pub fn new() -> Self {
+        let ctx = Self::default();
         ctx.declare_prefix("rdf", ingress::RDF);
         ctx.declare_prefix("rdfs", ingress::RDFS);
         ctx.declare_prefix("owl", ingress::OWL);

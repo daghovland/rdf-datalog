@@ -13,7 +13,11 @@ Contact: hovlanddag@gmail.com
 mod common;
 
 use common::TestServer;
+use dag_rdf::Datastore;
+use sparql_endpoint::{Config, serve_on_listener};
 use std::path::Path;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
 /// A named thing, and a blank node.
 const FILE: &str = r#"
@@ -52,7 +56,6 @@ async fn count(server: &TestServer, pattern: &str) -> usize {
 }
 
 #[tokio::test]
-#[ignore = "red phase, #932: startup files are not saved"]
 async fn startup_file_only_has_to_be_loaded_once() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), FILE).await;
@@ -71,7 +74,6 @@ async fn startup_file_only_has_to_be_loaded_once() {
 
 /// Every load is a new document with nodes of its own.
 #[tokio::test]
-#[ignore = "red phase, #932: a startup file loaded again gets its old nodes"]
 async fn loading_a_file_twice_has_the_same_effect_however_it_is_done() {
     // Whether each load is on the command line or an upload, and whether there
     // is a restart between them.
@@ -110,7 +112,6 @@ async fn loading_a_file_twice_has_the_same_effect_however_it_is_done() {
 
 /// The file is loaded now, so it wins over a deletion from before the restart.
 #[tokio::test]
-#[ignore = "red phase, #932: the changelog is replayed on top of startup files"]
 async fn loading_a_file_again_at_startup_brings_back_what_was_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path(), FILE).await;
@@ -120,4 +121,55 @@ async fn loading_a_file_again_at_startup_brings_back_what_was_deleted() {
 
     let server = start(dir.path(), FILE).await;
     assert_eq!(count(&server, ":a :name \"a\"").await, 1);
+}
+
+/// What the command line gives for `file` and `rules`, saving to `dir`.
+fn with_rules(dir: &Path, file: &str, rules: &str) -> (Datastore, Config) {
+    let mut ds = Datastore::new(1024);
+    turtle::parse_turtle(&mut ds, file.as_bytes()).unwrap();
+    let config = Config {
+        data_dir: Some(dir.to_path_buf()),
+        initial_rules: datalog_parser::parse(rules, &mut ds).unwrap(),
+        ..Default::default()
+    };
+    (ds, config)
+}
+
+const RULES: &str = "prefix : <http://ex.org/>
+:B [?x] :- :A [?x] .
+false :- :B [?x], :NotB [?x] .
+";
+
+#[tokio::test]
+async fn startup_rules_apply_to_saved_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path(), "").await;
+    upload(&server, "@prefix : <http://ex.org/> . :saved a :A .").await;
+    server.shutdown().await;
+
+    let file = "@prefix : <http://ex.org/> . :new a :A .";
+    let (store, config) = with_rules(dir.path(), file, RULES);
+    let server = TestServer::start_with_config(store, config).await;
+    assert_eq!(count(&server, "?x a :B").await, 2);
+    server.shutdown().await;
+
+    // What the rules derived is not saved.
+    let server = start(dir.path(), "").await;
+    assert_eq!(count(&server, "?x a :A").await, 2);
+    assert_eq!(count(&server, "?x a :B").await, 0);
+}
+
+/// Otherwise the server could not start again, even without the file.
+#[tokio::test]
+async fn startup_facts_that_contradict_the_rules_are_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = "@prefix : <http://ex.org/> . :x a :A , :NotB .";
+    let (store, config) = with_rules(dir.path(), file, RULES);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let refused = serve_on_listener(Arc::new(RwLock::new(store)), config, listener).await;
+    assert!(refused.unwrap_err().to_string().contains("contradictory"));
+
+    let (store, config) = with_rules(dir.path(), "", RULES);
+    let server = TestServer::start_with_config(store, config).await;
+    assert_eq!(count(&server, "?s ?p ?o").await, 0);
 }

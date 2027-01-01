@@ -1,10 +1,10 @@
-use dag_rdf::{BlankNodeScope, Datastore, GraphElementManager, IriReference, RdfResource};
+use dag_rdf::{Datastore, GraphElementManager, IriReference, RdfResource};
 
 #[test]
 fn a_blank_node_label_means_one_node_within_its_scope() {
     let mut ds = Datastore::new(100);
-    let mut two_references = |scope| {
-        ds.in_blank_node_scope(scope, |ds| {
+    let mut two_references = || {
+        ds.in_new_blank_node_scope(|ds| {
             let resources = &mut ds.resources;
             (
                 resources.get_or_create_named_anon_resource("x"),
@@ -12,24 +12,11 @@ fn a_blank_node_label_means_one_node_within_its_scope() {
             )
         })
     };
-    let (first, first_again) = two_references(BlankNodeScope::fresh());
-    let (other, _) = two_references(BlankNodeScope::fresh());
+    let (first, first_again) = two_references();
+    let (other, _) = two_references();
 
     assert_eq!(first, first_again);
     assert_ne!(first, other);
-}
-
-#[test]
-fn the_same_document_gives_the_same_nodes_every_time() {
-    let node = |name, content: &str| {
-        BlankNodeScope::for_document(name, content.as_bytes())
-            .unwrap()
-            .node_for_label("x")
-    };
-    // The value is stored in changelogs, so it must never change.
-    assert_eq!(node("a.ttl", "_:x").to_string(), "b4a728d48f02fd046_1");
-    assert_ne!(node("a.ttl", "_:x"), node("a.ttl", "_:x "));
-    assert_ne!(node("a.ttl", "_:x"), node("b.ttl", "_:x"));
 }
 
 #[test]

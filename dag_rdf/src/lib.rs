@@ -135,7 +135,7 @@ impl GraphElementManager {
     }
 
     /// Returns the ID of the blank node that `label` stands for in the current
-    /// document (see [`Datastore::in_blank_node_scope`]).
+    /// document (see [`Datastore::in_new_blank_node_scope`]).
     pub fn get_or_create_named_anon_resource(&mut self, label: &str) -> GraphElementId {
         let node = self.blank_nodes.node_for_label(label);
         self.add_blank_node(node)

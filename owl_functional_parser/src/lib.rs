@@ -30,7 +30,6 @@ mod rule;
 mod serialize;
 mod tokens;
 
-use ingress::BlankNodeScope;
 use iri::ParserContext;
 use nom::Parser;
 use owl_ontology::Ontology;
@@ -92,13 +91,7 @@ fn import_decl<'a>(
 /// Parse an OWL 2 Functional-Style Syntax `ontologyDocument` and produce an
 /// [`owl_ontology::Ontology`].
 pub fn parse(input: &str) -> Result<Ontology, String> {
-    parse_in_scope(input, BlankNodeScope::fresh())
-}
-
-/// Like [`parse`], but takes the anonymous individuals from `scope`. Only needed
-/// for a file that is read more than once, see [`BlankNodeScope::for_document`].
-pub fn parse_in_scope(input: &str, scope: BlankNodeScope) -> Result<Ontology, String> {
-    let ctx = ParserContext::in_scope(scope);
+    let ctx = ParserContext::new();
 
     let (input, ()) = tokens::sp(input).map_err(fail)?;
     let (input, _prefixes) = nom::multi::many0(prefix_declaration(&ctx))

@@ -535,8 +535,8 @@ pub struct AppState {
 
 /// Start the SPARQL endpoint server.
 ///
-/// If `config.data_dir` is set, opens a `redb` changelog there, replays it into
-/// the initial `Datastore`, and wires all mutating handlers to commit to the
+/// If `config.data_dir` is set, opens a `redb` changelog there, adds its facts to
+/// the initial `Datastore`, saves the facts that were already there, and wires all mutating handlers to commit to the
 /// changelog before updating the in-memory store.
 pub async fn serve(store: Arc<RwLock<Datastore>>, config: Config) -> Result<(), std::io::Error> {
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
@@ -546,9 +546,9 @@ pub async fn serve(store: Arc<RwLock<Datastore>>, config: Config) -> Result<(), 
 /// Start the server on an already-bound listener (useful for tests).
 ///
 /// `store` is the initial in-memory `Datastore`.  When `config.data_dir` is set,
-/// the changelog is opened and its contents are replayed **into** `store` before
-/// any requests are accepted, layering changelog mutations on top of any data
-/// already present (e.g. pre-loaded from files via `--data`).
+/// the saved facts are added to `store` before any requests are accepted. Facts
+/// that `store` already has, for example from `--data` files, are saved as if
+/// they were uploaded now (decision 50).
 pub async fn serve_on_listener(
     store: Arc<RwLock<Datastore>>,
     config: Config,
@@ -576,10 +576,8 @@ pub async fn serve_on_listener(
             None
         };
 
-    // Open the changelog (if configured) and replay it into the existing store.
-    // replay_into() layers changelog mutations ON TOP of any pre-loaded data
-    // (e.g. from --data files), so both sources are visible.
-    // See: https://github.com/daghovland/rdf-datalog/issues/66
+    // Open the changelog (if configured) and add its facts to the startup facts.
+    let mut unsaved_startup_facts = Vec::new();
     let changelog: Option<Arc<Mutex<QuadChangelog>>> = if let Some(ref dir) = config.data_dir {
         std::fs::create_dir_all(dir).map_err(|e| {
             std::io::Error::new(
@@ -596,7 +594,8 @@ pub async fn serve_on_listener(
             .await
             .map_err(std::io::Error::other)?;
         let cl = QuadChangelog::open(&db_path).map_err(std::io::Error::other)?;
-        cl.replay_into(&mut *store.write().await)
+        unsaved_startup_facts = cl
+            .replay_into(&mut *store.write().await)
             .map_err(std::io::Error::other)?;
         Some(Arc::new(Mutex::new(cl)))
     } else {
@@ -702,6 +701,21 @@ pub async fn serve_on_listener(
                 ))
             })?;
         }
+    }
+
+    // Save the startup facts only now, when the rules have accepted them. Saved
+    // facts that contradict the rules would stop every later start as well.
+    if let Some(ref changelog) = changelog {
+        let store = store.read().await;
+        let entries: Vec<LogEntry> = unsaved_startup_facts
+            .into_iter()
+            .map(|quad| persistence::insert_quad_entry("ds", &store, quad))
+            .collect();
+        changelog
+            .lock()
+            .await
+            .append_batch(&entries)
+            .map_err(std::io::Error::other)?;
     }
 
     let state = AppState {

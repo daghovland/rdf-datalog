@@ -32,8 +32,10 @@ Contact: hovlanddag@gmail.com
 //! 1. Open (or create) the redb file at `<data-dir>/<db-file>`.
 //! 2. `redb` automatically replays its own WAL for any committed-but-not-
 //!    checkpointed transactions from a previous crash.
-//! 3. Call `QuadChangelog::replay()` to iterate all log entries and apply them
-//!    to a fresh in-memory `Datastore`.
+//! 3. [`QuadChangelog::replay_into`] adds the saved facts to the store that
+//!    holds the facts loaded at startup (`--data` etc.).
+//! 4. Startup facts that are not saved yet are appended to the log, once the
+//!    rules have accepted them (decision 50).
 //!
 //! ### Compaction note
 //!
@@ -52,6 +54,7 @@ use ingress::{
 };
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The local `redb` changelog file path for a given `--data-dir`. Shared by
@@ -550,15 +553,41 @@ impl QuadChangelog {
         Ok(ds)
     }
 
-    /// Replay all log entries tagged for dataset `"ds"` INTO an existing
-    /// `Datastore`, layering changelog mutations on top of any data already
-    /// in `ds` (e.g., loaded from files).
+    /// Adds the saved facts of dataset `"ds"` to `ds`, which holds what was
+    /// loaded at startup, and returns the startup facts that are not saved yet.
     ///
-    /// This is used at startup when `--data` files are pre-loaded before enabling
-    /// persistence: the changelog records HTTP-driven mutations that happened during
-    /// previous runs and must be applied on top of the file-based base data.
-    /// See: <https://github.com/daghovland/rdf-datalog/issues/66>
-    pub fn replay_into(&self, ds: &mut Datastore) -> Result<(), String> {
+    /// The result is the same as loading the startup files into the replayed
+    /// store (decision 50), so saved deletions and graph clears do not touch the
+    /// startup facts. The store of the startup files is the one that is kept,
+    /// since compiled rules refer to its ids.
+    pub fn replay_into(&self, ds: &mut Datastore) -> Result<Vec<Quad>, String> {
+        let mut unsaved: HashSet<Quad> = ds.named_graphs.extensional_quads().collect();
+        if unsaved.is_empty() {
+            self.replay_ds_entries(ds)?;
+            return Ok(Vec::new());
+        }
+        let mut saved = Datastore::new(1024);
+        self.replay_ds_entries(&mut saved)?;
+        let mut copy = |id| ds.add_resource(saved.resources.get_graph_element(id).clone());
+        let saved_quads: Vec<Quad> = saved
+            .named_graphs
+            .extensional_quads()
+            .map(|quad| Quad {
+                triple_id: copy(quad.triple_id),
+                subject: copy(quad.subject),
+                predicate: copy(quad.predicate),
+                obj: copy(quad.obj),
+            })
+            .collect();
+        for quad in saved_quads {
+            if !unsaved.remove(&quad) {
+                ds.named_graphs.add_quad(quad);
+            }
+        }
+        Ok(unsaved.into_iter().collect())
+    }
+
+    fn replay_ds_entries(&self, ds: &mut Datastore) -> Result<(), String> {
         for (_, entry) in self.all_entries()? {
             if entry_dataset(&entry) == Some("ds") {
                 apply_entry(ds, &entry);

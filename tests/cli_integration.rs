@@ -700,7 +700,6 @@ fn apply_ottr_templates_nonexistent_file_returns_error() {
 /// Files on the command line are loaded and saved at every start (decision 50).
 /// Rules from an ontology are not saved, so that flag has to stay.
 #[test]
-#[ignore = "red phase, #932: no warning yet"]
 fn startup_files_with_persistence_give_a_warning() {
     use dagalog::startup_files_warning;
 

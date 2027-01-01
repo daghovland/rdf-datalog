@@ -170,30 +170,23 @@ admin-API dataset registry at all. Any config/command-language design that
 routes everything through "the admin API" would have to special-case this
 mode, or give up on it.
 
-**Persistence semantics confirmed (`sparql_endpoint/src/lib.rs::serve_on_listener`,
-`sparql_endpoint/src/persistence.rs`):** `--data`/`--ontology`/`--rules` are
-loaded into a *fresh* `Datastore` on every process start, and only *after*
-that does `serve_on_listener` open the changelog (if `--data-dir` is set)
-and call `QuadChangelog::replay_into()`, whose own doc comment says it
-"layers changelog mutations ON TOP of any pre-loaded data (e.g. from `--data`
-files), so both sources are visible" (issue
-[#66](https://github.com/daghovland/rdf-datalog/issues/66)). So **`--data`/
-`--ontology`/`--rules` are effectively re-seeded on every boot**, with the
-durable changelog's own writes (from `/update`, GSP, `/{name}/rules`, etc.)
-replayed on top each time. **v1's config file inherits this unchanged: every
-profile's `data`/`ontology`/`rules` lists are "load every start," exactly
-like today's `--data`/`--ontology`/`--rules`** — no new "seed once"
-semantics are introduced (see §5/§7). Persona 1a (Alice), whose actual want
-is durable state that survives restarts *without* being re-derived from a
-file every time, should keep relying on `--data-dir` alone (no file lists)
-for the parts of her dataset that change at runtime, and only use a
-profile's file lists for genuinely static schema/ontology/rules inputs —
-this distinction should be called out explicitly in the config-file's own
-documentation. A dedicated "seed once, then never reload" per-entry mode is
-a plausible future enhancement but is out of v1's scope as recommended in
-§5, and is not filed as a separate issue here since nothing in §1–§3's
-evidence currently requires it — persona 1a's story is already served by
-`--data-dir` without it.
+**Persistence semantics (`sparql_endpoint/src/lib.rs::serve_on_listener`,
+`QuadChangelog::replay_into`; [decision 50](../../backlog/decisions/decision-50.ttl)):**
+with `--data-dir`, facts from files on the command line are added to the facts
+replayed from the changelog, and saved, as if they were uploaded at that moment.
+So a file only has to be loaded once. Giving it at every start loads it every
+time, which duplicates its blank nodes and brings back deleted facts; the server
+warns about this but does not try to detect it. The rules from `--ontology` and
+`--rules` are not saved
+([#938](https://github.com/daghovland/rdf-datalog/issues/938)), so those flags
+are needed at every start.
+
+**A config file inherits this unchanged: a profile's `data` list means "load
+now", at every start that uses the profile.** With `--data-dir`, `data` is thus
+for the first start, and only `ontology` and `rules` belong in a profile that is
+used again. Persona 1a (Alice), who wants durable state that is not derived from
+a file every time, uses `--data-dir` without a `data` list after the first
+start. The config file's own documentation should say this.
 
 ### 2b. Admin/HTTP API (`sparql_endpoint/src/*.rs`)
 

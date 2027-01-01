@@ -9,7 +9,7 @@ Contact: hovlanddag@gmail.com
 //! Shared helpers for sparql_endpoint integration tests.
 
 use crate::common;
-use dag_rdf::{BlankNodeScope, Datastore};
+use dag_rdf::datastore::Datastore;
 use datalog::Rule;
 use ingress::NetworkPolicy;
 use jsonwebtoken::{Algorithm, Header};
@@ -17,13 +17,7 @@ use sparql_endpoint::{AuthConfig, Config, OidcConfig, serve_on_listener};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use turtle::{RdfSyntax, parse_document};
-
-/// Loads `content` the way a `--data` file is loaded.
-fn preload(ds: &mut Datastore, content: &str, syntax: RdfSyntax) {
-    parse_document(ds, content.as_bytes(), syntax, BlankNodeScope::fresh())
-        .expect("test fixture must parse");
-}
+use turtle::{parse_trig, parse_turtle};
 
 /// A running test server bound to a random loopback port.
 ///
@@ -63,7 +57,8 @@ impl TestServer {
     pub async fn start_writable_with_rdf_limit(turtle: &str, max_rdf_upload_bytes: usize) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -102,7 +97,8 @@ impl TestServer {
     pub async fn start_writable_with_rml_limit(turtle: &str, max_rml_upload_bytes: usize) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -144,7 +140,8 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -185,7 +182,8 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -229,7 +227,8 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -267,7 +266,8 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -382,7 +382,8 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !turtle.is_empty() {
-            preload(&mut ds, turtle, RdfSyntax::Turtle);
+            parse_turtle(&mut ds, std::io::BufReader::new(turtle.as_bytes()))
+                .expect("test fixture turtle must parse");
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -449,9 +450,8 @@ impl TestServer {
 
     /// Start a persistent writable server using the given data directory.
     ///
-    /// The changelog is stored at `<data_dir>/dagalog.redb`.  On startup the
-    /// changelog entries are applied on top of the pre-loaded `data` Turtle,
-    /// so both sources are visible together.
+    /// The changelog is stored at `<data_dir>/dagalog.redb`. `data` is loaded
+    /// like a `--data` file: added to the saved facts, and saved.
     pub async fn start_writable_persistent(data: &str, data_dir: &Path) -> Self {
         Self::start_inner_with_data_dir(data, false, false, AuthConfig::None, Some(data_dir)).await
     }
@@ -547,12 +547,13 @@ impl TestServer {
     ) -> Self {
         let mut ds = Datastore::new(1024);
         if !data.is_empty() {
-            let syntax = if use_trig {
-                RdfSyntax::TriG
+            if use_trig {
+                parse_trig(&mut ds, std::io::BufReader::new(data.as_bytes()))
+                    .expect("test fixture trig must parse");
             } else {
-                RdfSyntax::Turtle
-            };
-            preload(&mut ds, data, syntax);
+                parse_turtle(&mut ds, std::io::BufReader::new(data.as_bytes()))
+                    .expect("test fixture turtle must parse");
+            }
         }
         let store = Arc::new(RwLock::new(ds));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -575,6 +576,32 @@ impl TestServer {
                 .expect("server error");
         });
         tokio::task::yield_now().await;
+        TestServer {
+            base_url,
+            client: reqwest::Client::new(),
+            _handle: handle,
+        }
+    }
+
+    /// Start a server with an already-built store and the given configuration,
+    /// except for its address.
+    #[allow(dead_code)]
+    pub async fn start_with_config(store: Datastore, config: Config) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind failed");
+        let addr = listener.local_addr().expect("local_addr");
+        let base_url = format!("http://{}", addr);
+        let config = Config {
+            bind_addr: addr,
+            base_iri: base_url.clone(),
+            ..config
+        };
+        let handle = tokio::spawn(async move {
+            serve_on_listener(Arc::new(RwLock::new(store)), config, listener)
+                .await
+                .expect("server error");
+        });
         TestServer {
             base_url,
             client: reqwest::Client::new(),

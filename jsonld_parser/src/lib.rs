@@ -14,7 +14,7 @@ mod serialize;
 pub use loader::{DocumentLoader, StaticDocumentLoader};
 
 use dag_rdf::{Datastore, GraphElementId, IriReference, RdfLiteral, RdfResource, Triple};
-use ingress::{BlankNodeScope, NetworkPolicy};
+use ingress::NetworkPolicy;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -435,9 +435,7 @@ pub fn parse_jsonld<R: Read>(
         network,
         ..Context::default()
     };
-    datastore.in_blank_node_scope(BlankNodeScope::fresh(), |datastore| {
-        process_document(datastore, &value, &ctx, None)
-    })
+    datastore.in_new_blank_node_scope(|datastore| process_document(datastore, &value, &ctx, None))
 }
 
 /// Parse JSON-LD data from `reader` into `datastore`, using `loader` to
@@ -470,9 +468,7 @@ pub fn parse_jsonld_with_loader<R: Read>(
         loader: Some(loader),
         ..Context::default()
     };
-    datastore.in_blank_node_scope(BlankNodeScope::fresh(), |datastore| {
-        process_document(datastore, &value, &ctx, None)
-    })
+    datastore.in_new_blank_node_scope(|datastore| process_document(datastore, &value, &ctx, None))
 }
 
 pub fn serialize_jsonld(ds: &Datastore) -> String {

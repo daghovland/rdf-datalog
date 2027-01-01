@@ -34,7 +34,6 @@ mod iri;
 mod property_axiom;
 mod property_expr;
 
-use ingress::BlankNodeScope;
 use owl_ontology::Ontology;
 
 /// Parse an OWL/XML document (`.owx`/`.owl`) and produce an
@@ -49,12 +48,6 @@ use owl_ontology::Ontology;
 /// `<AnonymousIndividual>` fillers, and axiom-level `<Annotation>` children
 /// on every axiom kind.
 pub fn parse(input: &str) -> Result<Ontology, String> {
-    parse_in_scope(input, BlankNodeScope::fresh())
-}
-
-/// Like [`parse`], but takes the anonymous individuals from `scope`. Only needed
-/// for a file that is read more than once, see [`BlankNodeScope::for_document`].
-pub fn parse_in_scope(input: &str, scope: BlankNodeScope) -> Result<Ontology, String> {
     let doc = roxmltree::Document::parse(input).map_err(|e| format!("XML parse error: {e}"))?;
     let root = doc.root_element();
     if root.tag_name().name() != "Ontology" {
@@ -64,7 +57,7 @@ pub fn parse_in_scope(input: &str, scope: BlankNodeScope) -> Result<Ontology, St
         ));
     }
 
-    let prefixes = iri::collect_prefixes(root, scope);
+    let prefixes = iri::collect_prefixes(root);
 
     let ontology_iri = root.attribute("ontologyIRI").map(|s| s.to_string());
     let version_iri = root.attribute("versionIRI").map(|s| s.to_string());
