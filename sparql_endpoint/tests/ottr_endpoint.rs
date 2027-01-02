@@ -337,3 +337,47 @@ ex:KnownThing[?x] :- [?x, rdf:type, ex:Thing] .
          derived fact; got: {body}"
     );
 }
+
+/// A blank node label shared by two triples of a template body is still one
+/// node after the expanded triples are copied into the live dataset.
+#[tokio::test]
+#[ignore = "labels get a new node for every triple; see #940"]
+async fn ottr_post_keeps_a_shared_blank_node_label_as_one_node() {
+    const DOCUMENT: &str = r#"
+@prefix ex:   <http://example.com/> .
+@prefix ottr: <http://ns.ottr.xyz/0.4/> .
+
+ex:Person [ ?name ] :: {
+  ottr:Triple (_:p, ex:type, ex:Human),
+  ottr:Triple (_:p, ex:name, ?name)
+} .
+
+ex:Person(ex:ann) .
+ex:Person(ex:bob) .
+"#;
+    let server = common::TestServer::start_writable("").await;
+
+    let resp = server
+        .client
+        .post(server.dataset_ottr_url(DS))
+        .multipart(Form::new().part("document", Part::text(DOCUMENT)))
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(resp.status(), 200);
+
+    let sparql = "PREFIX ex: <http://example.com/> \
+                  SELECT ?name WHERE { ?p ex:type ex:Human ; ex:name ?name }";
+    let resp = server
+        .client
+        .get(server.dataset_sparql_url(DS) + "?query=" + &urlencoding::encode(sparql))
+        .header("accept", "application/sparql-results+json")
+        .send()
+        .await
+        .expect("query failed");
+    let body: serde_json::Value = resp.json().await.expect("json body");
+    let bindings = body["results"]["bindings"].as_array().expect("bindings");
+    assert_eq!(bindings.len(), 2);
+    common::assert_binding_contains(bindings, "name", "uri", "http://example.com/ann");
+    common::assert_binding_contains(bindings, "name", "uri", "http://example.com/bob");
+}
