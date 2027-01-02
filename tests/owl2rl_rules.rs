@@ -109,7 +109,6 @@ fn assert_consistent(ttl: &str) {
 // ── prp-eqp1, prp-eqp2: owl:equivalentProperty ───────────────────────────────
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_eqp_equivalent_object_properties_derive_each_other() {
     let mut ds =
         reason(":p owl:equivalentProperty :q . :a :p :b . :c :q :d1 . :x :r :y .").unwrap();
@@ -120,7 +119,6 @@ fn prp_eqp_equivalent_object_properties_derive_each_other() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_eqp_equivalent_data_properties_derive_each_other() {
     let mut ds = reason(":d owl:equivalentProperty :e . :a :d \"1\" . :b :e \"2\" .").unwrap();
     assert_eq!(strings(&mut ds, "a", "e").len(), 1, "prp-eqp1");
@@ -129,7 +127,6 @@ fn prp_eqp_equivalent_data_properties_derive_each_other() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_eqp_more_than_two_equivalent_properties() {
     let mut ds =
         reason_functional("EquivalentObjectProperties(:p :q :r) ObjectPropertyAssertion(:r :a :b)")
@@ -139,7 +136,6 @@ fn prp_eqp_more_than_two_equivalent_properties() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_eqp_property_equivalent_to_an_inverse() {
     let mut ds = reason_functional(
         "EquivalentObjectProperties(:q ObjectInverseOf(:p))
@@ -154,7 +150,6 @@ fn prp_eqp_property_equivalent_to_an_inverse() {
 /// The two rules support each other in a cycle, so deleting the only base fact
 /// must remove both derived facts.
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_eqp_consequences_go_when_the_base_fact_is_deleted() {
     let (mut ds, rules) = compile(":p owl:equivalentProperty :q . :q owl:equivalentProperty :r .");
     let base = quad(&mut ds, "a", "p", "b");
@@ -172,7 +167,6 @@ fn prp_eqp_consequences_go_when_the_base_fact_is_deleted() {
 // ── prp-inv1, prp-inv2: owl:inverseOf ────────────────────────────────────────
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_inv_inverse_properties_derive_each_other_reversed() {
     let mut ds = reason(":p owl:inverseOf :q . :a :p :b . :c :q :e1 .").unwrap();
     assert!(holds(&mut ds, "b", "q", "a"), "prp-inv1");
@@ -181,7 +175,7 @@ fn prp_inv_inverse_properties_derive_each_other_reversed() {
 }
 
 /// `[ owl:inverseOf :p ]` names the inverse of `:p`; it says nothing by itself.
-/// Passes already; guards against rules that derive a fact from itself.
+/// Guards against rules that derive a fact from itself.
 #[test]
 fn prp_inv_an_inverse_expression_alone_gives_no_rule() {
     let (_, without) = compile("");
@@ -192,7 +186,6 @@ fn prp_inv_an_inverse_expression_alone_gives_no_rule() {
 // ── prp-pdw, prp-adp: disjoint properties ────────────────────────────────────
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_pdw_disjoint_object_properties() {
     let axiom = ":p owl:propertyDisjointWith :q . ";
     assert_consistent(&format!("{axiom} :a :p :b . :b :q :a . :a :q :c ."));
@@ -200,7 +193,6 @@ fn prp_pdw_disjoint_object_properties() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_pdw_disjoint_data_properties() {
     let axiom = ":d owl:propertyDisjointWith :e . ";
     assert_consistent(&format!("{axiom} :a :d \"1\" ; :e \"2\" ."));
@@ -208,7 +200,6 @@ fn prp_pdw_disjoint_data_properties() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_adp_all_disjoint_object_properties_are_disjoint_pairwise() {
     let axiom = "[] a owl:AllDisjointProperties ; owl:members (:p :q :r) . ";
     assert_consistent(&format!("{axiom} :a :p :b ; :q :c ; :r :e1 ."));
@@ -218,7 +209,6 @@ fn prp_adp_all_disjoint_object_properties_are_disjoint_pairwise() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_adp_all_disjoint_data_properties_are_disjoint_pairwise() {
     let axiom = "[] a owl:AllDisjointProperties ; owl:members (:d :e :f) . ";
     assert_consistent(&format!("{axiom} :a :d \"1\" ; :e \"2\" ; :f \"3\" ."));
@@ -230,7 +220,6 @@ fn prp_adp_all_disjoint_data_properties_are_disjoint_pairwise() {
 // ── prp-irp, prp-asyp ────────────────────────────────────────────────────────
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_irp_irreflexive_property() {
     let axiom = ":p a owl:IrreflexiveProperty . ";
     assert_consistent(&format!("{axiom} :a :p :b . :b :p :a . :a :q :a ."));
@@ -238,7 +227,6 @@ fn prp_irp_irreflexive_property() {
 }
 
 #[test]
-#[ignore = "red phase of https://github.com/daghovland/rdf-datalog/issues/942"]
 fn prp_asyp_asymmetric_property() {
     let axiom = ":p a owl:AsymmetricProperty . ";
     assert_consistent(&format!("{axiom} :a :p :b . :b :p :c . :b :q :a ."));

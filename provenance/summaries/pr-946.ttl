@@ -1,0 +1,30 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:946 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "owl2rl2datalog: derive from equivalent, inverse and disjoint properties (#942)" ;
+    bl:number 946 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:942 .
+
+session:claudeOpus56 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.6" .
+
+session:pr946 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus56 ;
+    prov:used ghissues:942 ;
+    prov:startedAtTime "2027-01-02T10:56:05Z"^^xsd:dateTime ;
+    prov:endedAtTime "2027-01-02T11:06:29Z"^^xsd:dateTime .
+
+session:pr946Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #942: owl2rl2datalog dropped equivalent, inverse, disjoint, irreflexive and asymmetric property axioms in a catch-all match arm, without a warning. They now compile to the OWL 2 RL rules prp-eqp1/2, prp-inv1/2, prp-pdw, prp-adp, prp-irp and prp-asyp, for data properties too where OWL has them. N-ary axioms are compiled pairwise. Violations use the head `false` (a contradiction), as in the W3C table and as cls-com and cls-maxc1 already do. The alternative was deriving membership in owl:Nothing, as disjoint classes do, but only the server's commit check looks at that. Dag approved that ontologies whose data breaks such an axiom are now rejected. `[ owl:inverseOf :p ]` is read as an axiom saying that the inverse of p is inverse to p, so a rule whose head equals its body is left out: it would make a fact support itself. The catch-all arm is gone, so a new axiom type is a compile error. Functional and inverse functional properties only warn, pending #939. Found along the way: 27 of 53 probed OWL 2 RL cases worked before this PR and 36 after it; the gaps are #939, #943, #947 and #948, test coverage is #949, and warnings are never shown because no logger is started (#950). tests/owl2rl_rules.rs has one section per W3C rule, meant to grow to the whole table." ;
+    agp:abstractText "Equivalent, inverse, disjoint, irreflexive and asymmetric property axioms now compile to their OWL 2 RL rules; violations are contradictions." ;
+    agp:reasoningFor ghpull:946 ;
+    prov:wasGeneratedBy session:pr946 ;
+    prov:wasAttributedTo session:claudeOpus56 .
