@@ -706,6 +706,39 @@ ex:Fido         owl:sameAs ex:FidoAlt .
         );
     }
 
+    /// `:C owl:hasKey (...)` is read as a `HasKey` axiom, with object and data
+    /// properties told apart by their declarations.
+    #[test]
+    #[ignore = "not implemented, see https://github.com/daghovland/rdf-datalog/issues/939"]
+    fn has_key_is_read_as_an_axiom() {
+        let ttl = r#"
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix ex:  <http://example.org/> .
+ex:C a owl:Class ; owl:hasKey ( ex:p ex:d ) .
+ex:p a owl:ObjectProperty .
+ex:d a owl:DatatypeProperty .
+"#;
+        let mut ds = Datastore::new(1_000);
+        turtle::parse_turtle(&mut ds, ttl.as_bytes()).unwrap();
+        let ontology = crate::rdf2owl(&mut ds).unwrap().ontology;
+        let keys: Vec<Axiom> = ontology
+            .all_axioms()
+            .filter(|a| matches!(a, Axiom::AxiomHasKey(..)))
+            .collect();
+
+        let full =
+            |name: &str| FullIri(dag_rdf::IriReference(format!("http://example.org/{name}")));
+        assert_eq!(
+            keys,
+            [Axiom::AxiomHasKey(
+                vec![],
+                ClassExpression::ClassName(full("C")),
+                vec![ObjectPropertyExpression::NamedObjectProperty(full("p"))],
+                vec![full("d")],
+            )]
+        );
+    }
+
     /// Build a `Datastore` from an inline Turtle fixture, plus the
     /// `rdf:type` triple whose subject is `subject_iri` and whose object is
     /// `type_iri` — the triple `extract_axiom` dispatches on for

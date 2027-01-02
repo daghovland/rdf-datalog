@@ -1,0 +1,21 @@
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix decision: <https://dagalog.no/id/decision/> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# Decision log entry (#844). How the log works is itself decided in
+# decisions 1-3; see also the provenance-check skill and
+# backlog/ontology/MODELING_NOTES.md.
+# Agreed by Dag in chat on 2027-01-02, on the condition that it is safe and
+# decidable for OWL 2 RL. The rationale says why it is.
+
+decision:51 a bl:Decision ;
+    bl:decisionNumber 51 ;
+    bl:decisionText "owl:hasKey applies to every node in the data, blank nodes included, as in rule prp-key of OWL 2 RL/RDF and the RDF-Based Semantics. The direct semantics limits keys to named individuals." ;
+    bl:decisionRationale "The limit keeps OWL 2 DL decidable, where keys could reach individuals that are only implied to exist. OWL 2 RL never infers new individuals, so the rule ranges over a finite set of nodes and always terminates." ;
+    bl:decidedAt "2027-01-02T14:30:00Z"^^xsd:dateTime ;
+    prov:wasAttributedTo <https://orcid.org/0000-0002-3569-8838> ;
+    rdfs:seeAlso <https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules> ;
+    bl:decisionRelatesTo ghissues:939 .
