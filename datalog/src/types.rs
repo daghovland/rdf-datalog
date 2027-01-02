@@ -97,7 +97,7 @@ impl fmt::Display for RuleAtom {
     }
 }
 
-/// A complete datalog rule: `head :- body`.
+/// A complete datalog rule: `head :- body .`, or `head .` if the body is empty.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Rule {
     pub head: RuleHead,
@@ -106,6 +106,9 @@ pub struct Rule {
 
 impl fmt::Display for Rule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.body.is_empty() {
+            return write!(f, "{} .", self.head);
+        }
         let body = self
             .body
             .iter()
