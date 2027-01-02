@@ -848,6 +848,49 @@ fn case_multi_producer() -> Case {
     }
 }
 
+/// Body-less rules below, and on both sides of, a `NOT`:
+/// `Seed(x).`, `A(y).`, `D(x).`, `A :- Seed, NOT Flag`, `B :- Seed, NOT A`,
+/// `D :- B` and `false :- A, B`. The universe holds the rule facts too, so they
+/// are also inserted and deleted as base facts. See
+/// [#913](https://github.com/daghovland/rdf-datalog/issues/913).
+fn case_body_less_rules() -> Case {
+    let mut w = World::new();
+    let mut rules = rules_869(&mut w, true);
+    rules.extend([
+        rule(w.cls("Seed", "x"), vec![]),
+        rule(w.cls("A", "y"), vec![]),
+        rule(w.cls("D", "x"), vec![]),
+        rule(w.cls("D", "?x"), vec![pos(w.cls("B", "?x"))]),
+    ]);
+    let (seed_x, a_y, d_x) = (
+        w.fact_cls("Seed", "x"),
+        w.fact_cls("A", "y"),
+        w.fact_cls("D", "x"),
+    );
+    let (flag_x, seed_y, flag_y) = (
+        w.fact_cls("Flag", "x"),
+        w.fact_cls("Seed", "y"),
+        w.fact_cls("Flag", "y"),
+    );
+    Case {
+        name: "body_less_rules",
+        world: w,
+        rules,
+        universe: vec![seed_x, a_y, d_x, flag_x, seed_y, flag_y],
+        sequences: vec![(
+            vec![seed_x, a_y],
+            vec![
+                Op::Delete(vec![seed_x]),
+                Op::Insert(vec![flag_x]),
+                Op::Insert(vec![d_x]),
+                Op::Delete(vec![flag_x]),
+                Op::Delete(vec![d_x, a_y]),
+                Op::Insert(vec![seed_y, flag_y]),
+            ],
+        )],
+    }
+}
+
 fn all_cases() -> Vec<Case> {
     vec![
         case_869(false),
@@ -855,6 +898,7 @@ fn all_cases() -> Vec<Case> {
         case_chain3(),
         case_recursive(),
         case_multi_producer(),
+        case_body_less_rules(),
     ]
 }
 

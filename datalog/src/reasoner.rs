@@ -247,28 +247,56 @@ impl DatalogProgram {
             .collect()
     }
 
-    fn get_facts(&self) -> Result<Vec<dag_rdf::Quad>, ReasoningError> {
+    /// The fact of every enabled body-less rule, with the rule's id.
+    fn get_facts(&self) -> Result<Vec<(usize, dag_rdf::Quad)>, ReasoningError> {
         self.rules
             .iter()
             .enumerate()
             .filter(|(rule_id, r)| is_fact(r) && !self.disabled_rules.contains(rule_id))
-            .map(|(_, r)| match &r.head {
+            .map(|(rule_id, r)| match &r.head {
                 RuleHead::Contradiction => Err(ReasoningError::Contradiction(format!("{r}"))),
-                RuleHead::NormalHead(p) => Ok(apply_substitution_quad(&empty_substitution(), p)),
+                RuleHead::NormalHead(p) => {
+                    Ok((rule_id, apply_substitution_quad(&empty_substitution(), p)))
+                }
             })
             .collect()
     }
 
+    /// Adds the facts of the body-less rules to `datastore` as derived facts.
+    ///
+    /// Each gets a [`Derivation`] without witnesses, so retracting the rule
+    /// removes the fact, and deleting an equal base fact leaves it derived. New
+    /// derivations are appended to `track`. See
+    /// [#913](https://github.com/daghovland/rdf-datalog/issues/913).
+    fn seed_facts(
+        &mut self,
+        datastore: &mut Datastore,
+        track: &mut Vec<(dag_rdf::Quad, Derivation)>,
+    ) -> Result<(), ReasoningError> {
+        for (rule_id, quad) in self.get_facts()? {
+            datastore.named_graphs.add_intensional_quad(quad);
+            let derivation = Derivation {
+                rule_id,
+                body_witnesses: Vec::new(),
+            };
+            if self.derived_from.record(quad, derivation.clone()) {
+                track.push((quad, derivation));
+            }
+        }
+        Ok(())
+    }
+
     /// Return the ground facts encoded directly in rules (body-less rules).
     /// Callers that want to drive materialisation manually must seed these before
-    /// calling `materialise_one_iteration`.
+    /// calling `materialise_one_iteration`, using
+    /// [`dag_rdf::QuadTable::add_intensional_quad`], since they are derived facts.
     ///
     /// Returns `Err(ReasoningError::Contradiction)` if a body-less
     /// `RuleHead::Contradiction` rule is present (an inconsistency asserted
     /// directly, with no body to evaluate) — see
     /// [#301](https://github.com/daghovland/rdf-datalog/issues/301).
     pub fn materialise_seed_facts(&self) -> Result<Vec<dag_rdf::Quad>, ReasoningError> {
-        self.get_facts()
+        Ok(self.get_facts()?.into_iter().map(|(_, q)| q).collect())
     }
 
     /// Run one semi-naive iteration over `named_graphs`, starting from `delta_start`.
@@ -482,9 +510,7 @@ impl DatalogProgram {
         initial_delta_start: usize,
     ) -> Result<(), ReasoningError> {
         self.materialise_calls += 1;
-        for quad in self.get_facts()? {
-            datastore.named_graphs.add_quad(quad);
-        }
+        self.seed_facts(datastore, track)?;
 
         let mut delta_start: usize = initial_delta_start;
         loop {
@@ -524,9 +550,7 @@ impl DatalogProgram {
         delta_facts: &[dag_rdf::Quad],
     ) -> Result<(), ReasoningError> {
         self.materialise_calls += 1;
-        for quad in self.get_facts()? {
-            datastore.named_graphs.add_quad(quad);
-        }
+        self.seed_facts(datastore, track)?;
         for q in delta_facts {
             datastore.named_graphs.add_quad(*q);
         }

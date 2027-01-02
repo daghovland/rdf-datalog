@@ -1,0 +1,30 @@
+@prefix agp: <https://dagalog.no/ns/agentprov#> .
+@prefix bl: <https://dagalog.no/ns/backlog#> .
+@prefix ghissues: <https://github.com/daghovland/rdf-datalog/issues/> .
+@prefix ghpull: <https://github.com/daghovland/rdf-datalog/pull/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix session: <https://dagalog.no/ns/agentprov/session#> .
+
+ghpull:944 a bl:PullRequest, bl:WorkItem ;
+    rdfs:label "datalog: treat facts from body-less rules as derived (#913)" ;
+    bl:number 944 ;
+    bl:state bl:Open ;
+    bl:closesIssue ghissues:913 .
+
+session:claudeOpus56 a prov:SoftwareAgent ;
+    rdfs:label "Claude Opus 5.6" .
+
+session:pr944 a agp:AgentSession ;
+    prov:wasAssociatedWith session:claudeOpus56 ;
+    prov:used ghissues:913 ;
+    prov:startedAtTime "2027-01-01T12:28:40Z"^^xsd:dateTime ;
+    prov:endedAtTime "2027-01-01T19:36:18Z"^^xsd:dateTime .
+
+session:pr944Summary a agp:TranscriptSummary ;
+    agp:summaryText "Issue #913: a fact written in a ruleset (a body-less rule, `a p b.`) was added to the store as a base fact, so it outlived its ruleset, was written to the compacted changelog as data, and could be deleted as data. PR #112 had kept such facts as base facts on purpose; decision 34 (Dag) overrides that: they are derived, and go with their rule unless the same quad is also a base fact. The fix is only in how the reasoner seeds these facts: it adds them with add_intensional_quad and records a Derivation with the rule's id and no witnesses. Everything else already worked on derivation records. Retraction finds the fact through its rule id, rollback unrecords it, compaction (#904) and DELETE DATA (decision 11) already skip derived quads, and IncrementalReasoner::maintain reruns a stratum when a removed quad still has a derivation there, so deleting a base fact that is also a rule fact brings it back as derived. Merely flagging the quad as derived, without a derivation record, would not have been enough, since retraction would then not find it. The randomised incremental-versus-fresh test got a program with body-less rules below and on both sides of a negation. Known limit: a changelog compacted before this fix already holds rule facts as ordinary inserts, which cannot be told apart from real data, so they stay until deleted." ;
+    agp:abstractText "Facts from body-less rules are seeded as derived facts with a witness-free derivation record, so they go when their rule goes." ;
+    agp:reasoningFor ghpull:944 ;
+    prov:wasGeneratedBy session:pr944 ;
+    prov:wasAttributedTo session:claudeOpus56 .
