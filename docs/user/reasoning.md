@@ -73,7 +73,9 @@ println!("Derived {} new triples from {} axioms",
 - `owl:intersectionOf`, `owl:unionOf` — class expressions
 - `owl:someValuesFrom`, `owl:allValuesFrom` — existential/universal restrictions
 - `owl:minQualifiedCardinality` — cardinality constraints
-- Inverse object properties
+- `owl:inverseOf`, `owl:equivalentProperty` — inverse and equivalent properties
+- `owl:propertyDisjointWith`, `owl:AllDisjointProperties`, `owl:IrreflexiveProperty`,
+  `owl:AsymmetricProperty` — data that breaks one of these is reported as a contradiction
 
 ---
 

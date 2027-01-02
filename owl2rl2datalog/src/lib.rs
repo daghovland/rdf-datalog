@@ -17,7 +17,7 @@ pub use abox::assert_abox;
 pub use owl_to_rdf::{RdfTranslationReport, owl2rdf};
 
 use dag_rdf::query::get_default_graph_pattern;
-use dag_rdf::{GraphElementId, GraphElementManager, RdfResource, Term};
+use dag_rdf::{GraphElementId, GraphElementManager, QuadPattern, RdfResource, Term};
 use datalog::types::{Rule, RuleAtom, RuleHead};
 use ingress::{IriReference, RDF_TYPE};
 use owl_ontology::{
@@ -35,7 +35,7 @@ fn type_pattern(
     resources: &mut GraphElementManager,
     var: &str,
     class_id: GraphElementId,
-) -> dag_rdf::QuadPattern {
+) -> QuadPattern {
     get_default_graph_pattern(
         Term::Variable(var.to_owned()),
         Term::Resource(rdf_type_id(resources)),
@@ -49,7 +49,7 @@ fn get_obj_prop_pattern(
     prop: &ObjectPropertyExpression,
     subject_var: &str,
     object_var: &str,
-) -> Option<dag_rdf::QuadPattern> {
+) -> Option<QuadPattern> {
     match prop {
         ObjectPropertyExpression::NamedObjectProperty(FullIri(iri)) => {
             let role_id = resources.add_node_resource(RdfResource::Iri(iri.clone()));
@@ -246,6 +246,98 @@ fn property_expression_chain_rule(
     }]
 }
 
+/// `head :- body.`, or nothing if either property could not be expressed as a
+/// pattern, or if the rule would only derive a fact from itself.
+fn edge_rule(body: Option<QuadPattern>, head: Option<QuadPattern>) -> Option<Rule> {
+    let (body, head) = (body?, head?);
+    (body != head).then(|| Rule {
+        head: RuleHead::NormalHead(head),
+        body: vec![RuleAtom::PositivePattern(body)],
+    })
+}
+
+/// `false :- a, b.`, or nothing if either property could not be expressed as a
+/// pattern.
+fn clash_rule(a: Option<QuadPattern>, b: Option<QuadPattern>) -> Option<Rule> {
+    Some(Rule {
+        head: RuleHead::Contradiction,
+        body: vec![RuleAtom::PositivePattern(a?), RuleAtom::PositivePattern(b?)],
+    })
+}
+
+/// Every pair of elements at different positions, in list order.
+fn unordered_pairs<T>(items: &[T]) -> impl Iterator<Item = (&T, &T)> {
+    items
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| items[i + 1..].iter().map(move |b| (a, b)))
+}
+
+/// prp-eqp1, prp-eqp2, for every pair: T(?x, ?p1, ?y) -> T(?x, ?p2, ?y) and back.
+fn equivalent_properties<P>(
+    props: &[P],
+    mut pattern: impl FnMut(&P) -> Option<QuadPattern>,
+) -> Vec<Rule> {
+    unordered_pairs(props)
+        .flat_map(|(p1, p2)| {
+            let (e1, e2) = (pattern(p1), pattern(p2));
+            [edge_rule(e1.clone(), e2.clone()), edge_rule(e2, e1)]
+        })
+        .flatten()
+        .collect()
+}
+
+/// prp-pdw, prp-adp, for every pair: T(?x, ?p1, ?y) T(?x, ?p2, ?y) -> false
+fn disjoint_properties<P>(
+    props: &[P],
+    mut pattern: impl FnMut(&P) -> Option<QuadPattern>,
+) -> Vec<Rule> {
+    unordered_pairs(props)
+        .filter_map(|(p1, p2)| clash_rule(pattern(p1), pattern(p2)))
+        .collect()
+}
+
+/// prp-inv1, prp-inv2: T(?x, ?p1, ?y) -> T(?y, ?p2, ?x) and back.
+fn inverse_object_properties(
+    resources: &mut GraphElementManager,
+    p1: &ObjectPropertyExpression,
+    p2: &ObjectPropertyExpression,
+) -> Vec<Rule> {
+    let e1 = get_obj_prop_pattern(resources, p1, "x", "y");
+    let e2 = get_obj_prop_pattern(resources, p2, "y", "x");
+    [edge_rule(e1.clone(), e2.clone()), edge_rule(e2, e1)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// prp-irp: T(?x, ?p, ?x) -> false
+fn irreflexive_object_property(
+    resources: &mut GraphElementManager,
+    prop: &ObjectPropertyExpression,
+) -> Vec<Rule> {
+    get_obj_prop_pattern(resources, prop, "x", "x")
+        .map(|edge| Rule {
+            head: RuleHead::Contradiction,
+            body: vec![RuleAtom::PositivePattern(edge)],
+        })
+        .into_iter()
+        .collect()
+}
+
+/// prp-asyp: T(?x, ?p, ?y) T(?y, ?p, ?x) -> false
+fn asymmetric_object_property(
+    resources: &mut GraphElementManager,
+    prop: &ObjectPropertyExpression,
+) -> Vec<Rule> {
+    clash_rule(
+        get_obj_prop_pattern(resources, prop, "x", "y"),
+        get_obj_prop_pattern(resources, prop, "y", "x"),
+    )
+    .into_iter()
+    .collect()
+}
+
 fn object_property_axiom2datalog(
     resources: &mut GraphElementManager,
     axiom: &ObjectPropertyAxiom,
@@ -266,23 +358,54 @@ fn object_property_axiom2datalog(
         ObjectPropertyAxiom::TransitiveObjectProperty(_, prop) => {
             transitive_object_property(resources, prop)
         }
-        _ => vec![],
+        ObjectPropertyAxiom::EquivalentObjectProperties(_, props) => {
+            equivalent_properties(props, |p| get_obj_prop_pattern(resources, p, "x", "y"))
+        }
+        ObjectPropertyAxiom::DisjointObjectProperties(_, props) => {
+            disjoint_properties(props, |p| get_obj_prop_pattern(resources, p, "x", "y"))
+        }
+        ObjectPropertyAxiom::InverseObjectProperties(_, p1, p2) => {
+            inverse_object_properties(resources, p1, p2)
+        }
+        ObjectPropertyAxiom::IrreflexiveObjectProperty(_, prop) => {
+            irreflexive_object_property(resources, prop)
+        }
+        ObjectPropertyAxiom::AsymmetricObjectProperty(_, prop) => {
+            asymmetric_object_property(resources, prop)
+        }
+        ObjectPropertyAxiom::FunctionalObjectProperty(_, prop)
+        | ObjectPropertyAxiom::InverseFunctionalObjectProperty(_, prop) => {
+            // https://github.com/daghovland/rdf-datalog/issues/939
+            log::warn!(
+                "Functional and inverse functional properties not implemented yet (#939): {prop:?}"
+            );
+            vec![]
+        }
+        ObjectPropertyAxiom::ReflexiveObjectProperty(_, prop) => {
+            log::warn!("Invalid OWL 2 RL: ReflexiveObjectProperty not allowed: {prop:?}");
+            vec![]
+        }
     }
 }
 
 // ── DataProperty axiom translations ──────────────────────────────────────────
+
+/// Build a pattern `?x <prop> ?y` in the default graph.
+fn data_prop_pattern(resources: &mut GraphElementManager, prop: &IriReference) -> QuadPattern {
+    let prop_id = resources.add_node_resource(RdfResource::Iri(prop.clone()));
+    get_default_graph_pattern(
+        Term::Variable("x".to_owned()),
+        Term::Resource(prop_id),
+        Term::Variable("y".to_owned()),
+    )
+}
 
 fn data_property_domain(
     resources: &mut GraphElementManager,
     prop_iri: &IriReference,
     domain: &ClassExpression,
 ) -> Vec<Rule> {
-    let prop_id = resources.add_node_resource(RdfResource::Iri(prop_iri.clone()));
-    let body_quad = get_default_graph_pattern(
-        Term::Variable("x".to_owned()),
-        Term::Resource(prop_id),
-        Term::Variable("y".to_owned()),
-    );
+    let body_quad = data_prop_pattern(resources, prop_iri);
     get_class_expression_ids(resources, domain)
         .into_iter()
         .map(|cls_id| Rule {
@@ -297,12 +420,7 @@ fn data_property_range(
     prop_iri: &IriReference,
     range: &owl_ontology::DataRange,
 ) -> Vec<Rule> {
-    let prop_id = resources.add_node_resource(RdfResource::Iri(prop_iri.clone()));
-    let body_quad = get_default_graph_pattern(
-        Term::Variable("x".to_owned()),
-        Term::Resource(prop_id),
-        Term::Variable("y".to_owned()),
-    );
+    let body_quad = data_prop_pattern(resources, prop_iri);
     let range_id = match range {
         owl_ontology::DataRange::NamedDataRange(FullIri(dt_iri)) => {
             resources.add_node_resource(RdfResource::Iri(dt_iri.clone()))
@@ -327,18 +445,8 @@ fn sub_data_property_of(
     sub_prop: &IriReference,
     super_prop: &IriReference,
 ) -> Vec<Rule> {
-    let sub_id = resources.add_node_resource(RdfResource::Iri(sub_prop.clone()));
-    let super_id = resources.add_node_resource(RdfResource::Iri(super_prop.clone()));
-    let body_quad = get_default_graph_pattern(
-        Term::Variable("x".to_owned()),
-        Term::Resource(sub_id),
-        Term::Variable("y".to_owned()),
-    );
-    let head_quad = get_default_graph_pattern(
-        Term::Variable("x".to_owned()),
-        Term::Resource(super_id),
-        Term::Variable("y".to_owned()),
-    );
+    let body_quad = data_prop_pattern(resources, sub_prop);
+    let head_quad = data_prop_pattern(resources, super_prop);
     vec![Rule {
         head: RuleHead::NormalHead(head_quad),
         body: vec![RuleAtom::PositivePattern(body_quad)],
@@ -359,16 +467,15 @@ fn data_property_axiom2datalog(
         DataPropertyAxiom::SubDataPropertyOf(_, FullIri(sub_iri), FullIri(super_iri)) => {
             sub_data_property_of(resources, sub_iri, super_iri)
         }
-        DataPropertyAxiom::EquivalentDataProperties(_, _) => {
-            log::warn!("Equivalent data property not implemented yet");
-            vec![]
+        DataPropertyAxiom::EquivalentDataProperties(_, props) => {
+            equivalent_properties(props, |FullIri(p)| Some(data_prop_pattern(resources, p)))
         }
-        DataPropertyAxiom::DisjointDataProperties(_, _) => {
-            log::warn!("Disjoint data property not implemented yet");
-            vec![]
+        DataPropertyAxiom::DisjointDataProperties(_, props) => {
+            disjoint_properties(props, |FullIri(p)| Some(data_prop_pattern(resources, p)))
         }
-        DataPropertyAxiom::FunctionalDataProperty(_, _) => {
-            log::warn!("Functional data property not implemented yet");
+        DataPropertyAxiom::FunctionalDataProperty(_, prop) => {
+            // https://github.com/daghovland/rdf-datalog/issues/939
+            log::warn!("Functional data property not implemented yet (#939): {prop:?}");
             vec![]
         }
     }
